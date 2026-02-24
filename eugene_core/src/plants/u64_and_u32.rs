@@ -78,6 +78,29 @@ pub struct CrosspointSingleU64U32 {
 }
 
 impl CrosspointSingleU64U32 {
+    /// Creates a new `CrosspointSingleU64U32` instance.
+    ///
+    /// # Arguments
+    /// - `start`: A boolean indicating whether the crossover starts from the upper (true) or lower
+    /// (false) chromosome.
+    /// - `len_prefix`: The number of bits to take from the starting chromosome. Must be between 0
+    /// and 31 inclusive.
+    ///
+    /// # Panics
+    /// Panics if `len_prefix` is greater than 31, as this would consume too many bits for a
+    /// 32-loci chromosome.
+    ///
+    /// # Examples
+    /// ```
+    /// let crosspoint = CrosspointSingleU64U32::new(true, 16);
+    /// assert_eq!(crosspoint.start, true);
+    /// assert_eq!(crosspoint.len_prefix, 16);
+    /// let x = 0x12345678_9abcdef0u64;
+    /// let result = crosspoint.cross(&x);
+    /// // The result should take the upper 16 bits from the head and the lower 16 bits from the
+    /// // tail, resulting in 0x12345678_0000cdefu32.
+    /// assert_eq!(result, 0x12345678_0000cdefu32);
+    /// ```
     pub fn new(start: bool, len_prefix: usize) -> Self {
         Self { start, len_prefix }
     }

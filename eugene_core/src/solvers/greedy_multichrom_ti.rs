@@ -3,6 +3,19 @@ use crate::plants::bit_array::*;
 use crate::solution::*;
 use std::collections::HashMap;
 
+/// A genotype consisting of multiple chromosomes, where each chromosome is represented by a
+/// `SingleChromGenotype`.
+///
+/// # Example
+/// ```
+/// let genotype = MultiChromGenotype {
+///    arr: vec![
+///    SingleChromGenotype::from_str("00111000110", "00111000110"),
+///    SingleChromGenotype::from_str("1100011", "1100011"),
+///    ],
+/// };
+/// assert_eq!(2, genotype.arr.len());
+/// ```
 pub struct MultiChromGenotype {
     arr: Vec<SingleChromGenotype>,
 }
@@ -40,11 +53,26 @@ impl MultiChromGenotype {
 }
 
 impl WGen<MultiChromGenotype, MultiChromGamete> {
+    /// Converts this `WGen<MultiChromGenotype, MultiChromGamete>` into a `BaseSolution`.
+    /// Note that this function is not implemented yet and will panic if called.
     pub fn to_base_sol(&self, _n_loci: usize, _objective: Objective) -> BaseSolution {
         unimplemented!()
     }
 }
 
+/// A gamete consisting of multiple chromosomes, where each chromosome is represented by a
+/// `SingleChromGamete`.
+///
+/// # Example
+/// ```
+/// let gamete = MultiChromGamete {
+///    _arr: vec![
+///    SingleChromGamete::from_str("00111000110"),
+///    SingleChromGamete::from_str("1100011"),
+///    ],
+/// };
+/// assert_eq!(2, gamete._arr.len());
+/// ```
 pub struct MultiChromGamete {
     _arr: Vec<SingleChromGamete>,
 }
@@ -162,6 +190,17 @@ impl<B> _Segment2<B> {
     }
 }
 
+/// Breeding program for the multi-chromosome TI instnances of MinGen.
+///
+/// This function takes a population of two `MultiChromGenotype` and returns an optional
+/// `WGen<MultiChromGenotype, MultiChromGamete>`. The function first checks if the input population
+/// is a valid TI instance using the `is_ti_instance` function. If it is not a valid TI instance,
+/// the function returns `None`. If it is a valid TI instance, the function constructs a set of
+/// segments for each chromosome that contains the contiguous sequences of favourable alleles in
+/// the elite genotype that are not present in the donor genotype. The function then uses these
+/// segments to construct a breeding program that minimizes the number of generations required to
+/// produce a genotype that contains all favourable alleles. Note that the implementation of this
+/// function is not complete and will panic if called.
 pub fn breeding_program(pop_0: &[MultiChromGenotype]) -> Option<WGe> {
     // Check if the instance is a valid TI instance
     if !is_ti_instance(pop_0) {
@@ -196,11 +235,25 @@ pub fn breeding_program(pop_0: &[MultiChromGenotype]) -> Option<WGe> {
 }
 
 /// Returns true if the given population is a valid TI instance.
+///
 /// A valid TI instance must have exactly two genotypes, each with the same number of chromosomes,
 /// all chromosomes must be of the same length, and all chromosomes must be homozygous.
 /// Additionally, the genotypes must be complementary, meaning that for each chromosome,
 /// the alleles in the first genotype must be the opposite of the alleles in the second genotype.
 /// Note, that any valid TI is also feasible.
+///
+/// # Arguments
+/// - `pop_0`: A slice of `MultiChromGenotype` representing the initial population.
+///
+/// # Example
+/// ```
+/// let pop_0 = vec![
+///     MultiChromGenotype {
+///         arr: vec![
+///             SingleChromGenotype::from_str("00111000110", "00111000110"),
+///             SingleChromGenotype::from_str("00111000110", "00111000110"),
+///         ],
+///     },
 fn is_ti_instance(pop_0: &[MultiChromGenotype]) -> bool {
     if pop_0.len() != 2 {
         return false;

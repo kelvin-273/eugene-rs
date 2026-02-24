@@ -3,6 +3,12 @@ use crate::plants::bit_array::SingleChromGenotype;
 use crate::plants::dist_array::DistArray;
 use crate::solution::BaseSolution;
 
+/// Output structure to track the progress of the algorithm.
+///
+/// This structure can be expanded to include more detailed information about the search process,
+/// such as the number of expansions, nodes pushed to the search tree, and the best objective value
+/// found so far.
+/// Currently, it is a placeholder and can be further developed as needed.
 #[derive(Debug, Clone, Default)]
 pub struct Output {
     //expansions: usize,
@@ -11,6 +17,42 @@ pub struct Output {
     //objective: Option<usize>,
 }
 
+/// Computes a heuristic solution for Minimum Resources Plant Breeding Program using a beam search
+/// approach.
+///
+/// This function generates subproblems based on the initial population and recombination rates,
+/// computes lower bounds for each subproblem, and solves them to find the best solution. The beam
+/// search approach allows for efficient exploration of the search space while keeping track of the
+/// best solutions found.
+///
+/// # Arguments
+/// - `n_loci`: The number of loci in the problem.
+/// - `pop_0`: The initial population of genotypes.
+/// - `recombination_rates`: The recombination rates between loci.
+/// - `gamma`: A threshold probability for determining the cost of crossing.
+///
+/// # Returns
+/// An optional `BaseSolution` containing the best solution found, or `None` if no solution is
+/// found.
+///
+/// # Example
+/// ```
+/// use crate::plants::bit_array::SingleChromGenotype;
+/// use crate::base_min_resources_beam_search::breeding_program;
+/// let n_loci = 3;
+/// let pop_0 = vec![
+///    SingleChromGenotype::from_str("100", "100"),
+///    SingleChromGenotype::from_str("011", "011"),
+/// ];
+/// let recombination_rates = vec![0.1, 0.2];
+/// let gamma = 0.5;
+/// let result = breeding_program(n_loci, &pop_0, &recombination_rates, gamma);
+/// assert!(result.is_some());
+/// ```
+///
+/// Note: The current implementation is a placeholder and should be further developed to include
+/// the actual logic for generating subproblems, computing lower bounds, and solving the
+/// subproblems.
 pub fn breeding_program(
     n_loci: usize,
     pop_0: &[SingleChromGenotype],
@@ -51,6 +93,10 @@ where
     })
 }
 
+/// A generator for subproblems in the beam search algorithm.
+/// This struct is responsible for generating subproblems based on the initial population and recombination rates.
+/// Note: The current implementation is a placeholder and should be further developed to include
+/// the actual logic for generating subproblems.
 struct SubproblemGenerator {
     // Define the structure of the subproblem generator
 }

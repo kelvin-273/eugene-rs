@@ -623,27 +623,22 @@ pub fn breeding_program_distribute_dominance_no_full_join(xs: &DistArray) -> Opt
 }
 
 struct ClosedList {
-    //set: HashMap<String, AstarNode>,
-    set: HashSet<String>,
+    set: HashSet<DistArray>,
 }
 
 impl ClosedList {
     pub fn new() -> Self {
         Self {
-            //set: HashMap::new(),
             set: HashSet::new(),
         }
     }
 
     pub fn contains(&self, node: &AstarNode) -> bool {
-        //self.set.contains_key(&format!("{:?}", node.dist_array()))
-        self.set.contains(&format!("{:?}", node.dist_array()))
+        self.set.contains(node.dist_array())
     }
 
     pub fn insert(&mut self, node: &AstarNode) -> bool {
-        //self.set
-        //    .insert(format!("{:?}", node.dist_array()), node.clone())
-        self.set.insert(format!("{:?}", node.dist_array()))
+        self.set.insert(node.dist_array().clone())
     }
 }
 

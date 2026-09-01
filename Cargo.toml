@@ -4,3 +4,6 @@ members = [
   "eugene_pywrapper",
 ]
 resolver = "2"
+
+[profile.release]
+debug = "line-tables-only"

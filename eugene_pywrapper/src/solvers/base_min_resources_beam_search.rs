@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 #[derive(pyo3::IntoPyObject, Debug, Clone, Default)]
+/// Search statistics returned by the Python beam-search resource minimizer.
 pub struct Output {
     expansions: usize,
     pushed_nodes: usize,

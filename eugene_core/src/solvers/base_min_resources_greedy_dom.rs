@@ -12,6 +12,7 @@ use crate::solution::CrossingSchedule;
 type WGe = WGen<SingleChromGenotype, SingleChromGamete>;
 type WGa = WGam<SingleChromGenotype, SingleChromGamete>;
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute(
     xs: &DistArray,
     rec_rate: &RecRate,
@@ -22,6 +23,7 @@ pub fn breeding_program_distribute(
     breeding_program(n_loci, &pop_0, rec_rate, gamma)
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program(
     n_loci: usize,
     pop_0: &[SingleChromGenotype],
@@ -118,6 +120,7 @@ fn min_cost_crossing(
         .map(|(wz, _)| wz)
 }
 
+/// Enumerates distinct gametes and their production probabilities.
 pub fn unique_gametes_with_probs(
     rec_rate: &RecRate,
     z: &SingleChromGenotype,

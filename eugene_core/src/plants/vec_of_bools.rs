@@ -4,15 +4,19 @@ use crate::extra::visualisation::Draw;
 use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// Compact bit-array representation of a single-chromosome gamete.
 pub struct SingleChromGamete {
+    /// Allele values, ordered by locus.
     pub array: Vec<bool>,
 }
 
 impl SingleChromGamete {
+    /// Creates a gamete from its ordered allele values.
     pub fn new(array: Vec<bool>) -> Self {
         Self { array }
     }
 
+    /// Creates the all-favourable ideotype for the requested number of loci.
     pub fn ideotype(n_loci: usize) -> Self {
         Self {
             array: vec![true; n_loci],
@@ -20,6 +24,7 @@ impl SingleChromGamete {
     }
 
     #[allow(clippy::should_implement_trait)]
+    /// Parses a gamete from a string of `0` and `1` characters.
     pub fn from_str(s: &str) -> Self {
         <Self as FromStr>::from_str(s).expect("invalid bit string")
     }
@@ -79,21 +84,26 @@ impl Draw for SingleChromGamete {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// Compact bit-array representation of a single-chromosome diploid genotype.
 pub struct SingleChromGenotype {
+    /// Paired upper and lower allele values, ordered by locus.
     pub array: Vec<(bool, bool)>,
 }
 
 impl SingleChromGenotype {
+    /// Creates a diploid genotype from paired allele values.
     pub fn new(array: Vec<(bool, bool)>) -> Self {
         Self { array }
     }
 
+    /// Creates the all-favourable ideotype for the requested number of loci.
     pub fn ideotype(n_loci: usize) -> Self {
         Self {
             array: vec![(true, true); n_loci],
         }
     }
 
+    /// Creates a genotype from its upper and lower binary allele strings.
     pub fn from_str(s1: &str, s2: &str) -> Self {
         assert_eq!(s1.len(), s2.len());
         Self {
@@ -153,12 +163,14 @@ impl Draw for SingleChromGenotype {
 }
 
 #[derive(Debug)]
+/// Single-crossover operator for vector-of-bools chromosome representations.
 pub struct CrosspointSingleVob {
     start: bool,
     len_prefix: usize,
 }
 
 impl CrosspointSingleVob {
+    /// Creates a single-crossover operator at the supplied chromosome and locus.
     pub fn new(start: bool, len_prefix: usize) -> Self {
         Self { start, len_prefix }
     }
@@ -190,12 +202,14 @@ impl Crosspoint<SingleChromGenotype, SingleChromGamete, usize> for CrosspointSin
 }
 
 #[derive(Debug)]
+/// Multi-crossover operator for vector-of-bools chromosome representations.
 pub struct CrosspointMultiVob {
     start: bool,
     len_prefix: Vec<usize>,
 }
 
 impl CrosspointMultiVob {
+    /// Creates a multi-crossover operator from its selected breakpoints.
     pub fn new(start: bool, len_prefix: Vec<usize>) -> Self {
         Self { start, len_prefix }
     }
@@ -225,6 +239,7 @@ impl Crosspoint<SingleChromGenotype, SingleChromGamete, (usize, usize)> for Cros
     }
 }
 
+/// Weak dominance relation for single-chromosome vector-of-bools gametes.
 pub struct WeakDomSingle {}
 
 impl Dominance<SingleChromGenotype> for WeakDomSingle {

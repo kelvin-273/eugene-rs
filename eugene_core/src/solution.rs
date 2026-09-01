@@ -9,29 +9,42 @@ use crate::{
 };
 
 #[derive(Debug, PartialEq, Eq)]
+/// Serializable, language-neutral representation of a breeding-program tree.
 pub struct BaseSolution {
+    /// Allele values for every genotype in the program tree.
     pub tree_data: Vec<Vec<Vec<i32>>>,
+    /// Node kinds corresponding to `tree_data` entries.
     pub tree_type: Vec<&'static str>,
+    /// Indices of left-parent nodes for each tree node.
     pub tree_left: Vec<usize>,
+    /// Indices of right-parent nodes for each tree node.
     pub tree_right: Vec<usize>,
+    /// Value of the objective optimized by the solver.
     pub objective: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
+/// Enumerates the possible objective values.
 pub enum Objective {
+    /// Minimize the number of breeding generations.
     Generations,
+    /// Minimize the number of crossings.
     Crossings,
 }
 
 impl BaseSolution {}
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+/// Enumerates the possible tree type values.
 pub enum TreeType {
+    /// An internal tree node produced by a crossing.
     Node,
+    /// A leaf node representing an initial genotype.
     Leaf,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+/// Validated crossing schedule represented as a tree of genotype and gamete nodes.
 pub struct CrossingSchedule {
     n_loci: usize,
     tree_data: Vec<[BitVec; 2]>,
@@ -49,6 +62,7 @@ pub struct CrossingSchedule {
 /// - crossing schedule is an acyclic graph
 /// - parents of each node are stored to the right of the node
 impl CrossingSchedule {
+    /// Constructs a schedule after validating its parallel tree arrays.
     pub fn new(
         n_loci: usize,
         tree_data: Vec<[BitVec; 2]>,
@@ -69,19 +83,23 @@ impl CrossingSchedule {
         }
     }
 
+    /// Returns the number of entries.
     pub fn len(&self) -> usize {
         self.tree_type.len()
     }
 
+    /// Reports whether empty.
     pub fn is_empty(&self) -> bool {
         self.tree_type.is_empty()
     }
 
     #[inline]
+    /// Returns the number of loci in each genotype of the schedule.
     pub fn n_loci(&self) -> usize {
         self.n_loci
     }
 
+    /// Returns a view of the genotype stored at index `i`, if present.
     pub fn genotype_view(&'_ self, i: usize) -> Option<GenotypeView<'_>> {
         if i >= self.len() {
             return None;
@@ -92,6 +110,7 @@ impl CrossingSchedule {
         })
     }
 
+    /// Returns a view of genotype `i`'s left parent, if it has one.
     pub fn left_parent(&'_ self, i: usize) -> Option<GenotypeView<'_>> {
         if i >= self.len() || self.tree_type[i] == TreeType::Leaf {
             return None;
@@ -116,6 +135,7 @@ impl CrossingSchedule {
         dp[0]
     }
 
+    /// Returns the number of crossings represented by this history.
     pub fn crossings(&self) -> usize {
         self.tree_type
             .iter()
@@ -123,6 +143,7 @@ impl CrossingSchedule {
             .count()
     }
 
+    /// Computes the total resources required by this crossing schedule.
     pub fn resources<R: ResourceModel>(&self, rec_rate: &R, gamma: f64) -> usize {
         let mut out = 0;
         let mut i = 0;
@@ -246,12 +267,14 @@ impl From<WGen<SingleChromGenotype, SingleChromGamete>> for CrossingSchedule {
 }
 
 #[derive(Debug)]
+/// Borrowed view of a genotype node within a crossing schedule.
 pub struct GenotypeView<'a> {
     crossing_schedule: &'a CrossingSchedule,
     idx: usize,
 }
 
 #[derive(Debug)]
+/// Borrowed view of a gamete node within a crossing schedule.
 pub struct GameteView<'a> {
     crossing_schedule: &'a CrossingSchedule,
     idx: usize,

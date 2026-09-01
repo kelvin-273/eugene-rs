@@ -9,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, PartialOrd, Ord, Eq, Hash)]
+/// Compact bit-array representation of a single-chromosome gamete.
 pub struct SingleChromGamete {
     n_loci: usize,
     gamete: BitVec,
@@ -39,6 +40,7 @@ impl Gamete<SingleChromGenotype> for SingleChromGamete {
 }
 
 #[derive(Debug, Clone, PartialEq, PartialOrd, Ord, Eq, Hash)]
+/// Compact bit-array representation of a single-chromosome diploid genotype.
 pub struct SingleChromGenotype {
     n_loci: usize,
     chrom1: BitVec,
@@ -46,6 +48,7 @@ pub struct SingleChromGenotype {
 }
 
 impl SingleChromGenotype {
+    /// Creates a diploid genotype from paired boolean alleles.
     pub fn new(v: Vec<(bool, bool)>) -> Self {
         Self {
             n_loci: v.len(),
@@ -150,6 +153,7 @@ impl SingleChromGenotype {
         }
     }
 
+    /// Reports whether complementary.
     pub fn is_complementary(&self, other: &Self) -> bool {
         assert_eq!(self.n_loci, other.n_loci);
         self.chrom1
@@ -234,6 +238,7 @@ impl From<SingleChromGamete> for BitVec {
 }
 
 impl SingleChromGamete {
+    /// Creates a gamete from an ordered boolean allele slice.
     pub fn new(v: &[bool]) -> Self {
         Self {
             n_loci: v.len(),
@@ -242,10 +247,12 @@ impl SingleChromGamete {
     }
 
     #[allow(clippy::should_implement_trait)]
+    /// Parses a gamete from a binary allele string.
     pub fn from_str(s1: &str) -> Self {
         <Self as FromStr>::from_str(s1).expect("invalid bit string")
     }
 
+    /// Creates the all-favourable ideotype for the requested number of loci.
     pub fn ideotype(n_loci: usize) -> Self {
         Self {
             n_loci,
@@ -271,6 +278,7 @@ impl FromStr for SingleChromGamete {
     }
 }
 
+/// Dominance relation for compact single-chromosome gametes.
 pub struct DomGamete {}
 
 impl Dominance<SingleChromGamete> for DomGamete {
@@ -437,6 +445,7 @@ impl SingleChrom for SingleChromGenotype {}
 impl SingleChrom for SingleChromGamete {}
 
 impl WGen<SingleChromGenotype, SingleChromGamete> {
+    /// Converts this breeding history into its serializable base solution.
     pub fn to_base_sol(&self, n_loci: usize, obj: Objective) -> BaseSolution {
         // get the number of crossings and cells required
         let mut q_node = VecDeque::new();

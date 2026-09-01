@@ -40,10 +40,12 @@ impl<B> Segment<B> {
         self.e
     }
 
+    /// Creates a segment spanning the inclusive locus interval `s..=e` on `g`.
     pub fn new(s: usize, e: usize, g: B) -> Self {
         Self { s, e, g }
     }
 
+    /// Returns the gamete stored by this wrapper.
     pub fn gamete(&self) -> &B {
         &self.g
     }
@@ -55,6 +57,7 @@ type WGe = WGen<SingleChromGenotype, SingleChromGamete>;
 type SegW = Segment<WGam<SingleChromGenotype, SingleChromGamete>>;
 
 impl Seg {
+    /// Joins two adjacent gamete segments into one segment.
     pub fn join(&self, other: &Self) -> Self {
         assert!(self.s < other.s);
         // TODO: complete adjacency condition <27-05-24> //
@@ -70,6 +73,7 @@ impl Seg {
 }
 
 impl SegW {
+    /// Joins two adjacent gamete segments into one segment.
     pub fn join(&self, other: &Self) -> Self {
         assert!(self.s < other.s);
         // TODO: complete adjacency condition <27-05-24> //
@@ -84,6 +88,7 @@ impl SegW {
         }
     }
 
+    /// Joins two segments, reusing equivalent gametes from the supplied cache.
     pub fn join_with_store(&self, other: &Self, h: &mut HashMap<SingleChromGamete, WGa>) -> Self {
         assert!(self.s < other.s);
         // TODO: complete adjacency condition <27-05-24> //
@@ -138,6 +143,7 @@ pub fn breeding_program(
     Some(WGen::from_gametes(&min_segments[0].g, &min_segments[0].g))
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute(
     xs: &DistArray,
 ) -> Option<WGen<SingleChromGenotype, SingleChromGamete>> {
@@ -153,6 +159,7 @@ pub fn min_generations(n_loci: usize, pop_0: &[SingleChromGenotype]) -> usize {
     (n_segments as f64).log2().ceil() as usize + 1
 }
 
+/// Returns the minimum number of segments needed to cover all loci.
 pub fn n_min_covering_segments(n_loci: usize, pop_0: &[SingleChromGenotype]) -> usize {
     let mut segment_pigeonholes: Vec<Option<SegL>> = vec![None; n_loci];
 

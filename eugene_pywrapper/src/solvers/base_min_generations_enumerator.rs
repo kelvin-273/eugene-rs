@@ -49,6 +49,7 @@ pub fn breeding_program_python(
 
 #[pyo3::pyfunction]
 #[pyo3(name = "mingen_answer")]
+/// Returns the minimum generation count found by exhaustive enumeration.
 pub fn mingen_answer_enumerator(
     n_loci: usize,
     pop_0: Vec<Vec<Vec<bool>>>,
@@ -77,6 +78,7 @@ pub fn mingen_answer_enumerator(
 }
 
 #[pyo3::pyfunction]
+/// Finds a minimum-generation breeding program from a distribute-array encoding.
 pub fn breeding_program_distribute_python(xs: Vec<usize>, timeout: Option<u64>) -> PyBaseSolution {
     let xs = DistArray::from(xs);
     let (tx, rx) = mpsc::channel();

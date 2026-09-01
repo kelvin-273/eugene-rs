@@ -16,6 +16,7 @@ pub fn distarray_to_homo(v: &[usize]) -> Vec<bit_array::SingleChromGenotype> {
         .collect()
 }
 
+/// Reads the bundled example genotype arrays from disk.
 pub fn read_arrays() -> std::io::Result<Vec<(usize, Vec<bit_array::SingleChromGenotype>)>> {
     use std::io;
     let mut out = Vec::new();
@@ -26,6 +27,7 @@ pub fn read_arrays() -> std::io::Result<Vec<(usize, Vec<bit_array::SingleChromGe
     Ok(out)
 }
 
+/// Parses homozygous genotypes from the textual instance format.
 pub fn parse_homozygous(s: &str) -> (usize, Vec<bit_array::SingleChromGenotype>) {
     let mut v = Vec::new();
     for w in s.split_whitespace() {
@@ -37,6 +39,7 @@ pub fn parse_homozygous(s: &str) -> (usize, Vec<bit_array::SingleChromGenotype>)
 
 type DistArray = Vec<usize>;
 
+/// Randomly selects distribute instance.
 pub fn random_distribute_instance<R: Rng + ?Sized>(n_loci: usize, rng: &mut R) -> DistArray {
     let mut out = vec![0; n_loci];
     let mut x_max = 0;

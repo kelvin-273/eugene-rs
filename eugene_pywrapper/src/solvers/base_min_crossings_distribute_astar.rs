@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 #[derive(pyo3::IntoPyObject, Debug)]
+/// Search statistics and the optional schedule returned by the distribute A* solver.
 pub struct Output {
     expansions: usize,
     pushed_nodes: usize,
@@ -101,6 +102,7 @@ pub fn breeding_program_distribute_python(xs: Vec<usize>, timeout: Option<u64>) 
 }
 
 #[pyo3::pyfunction]
+/// Solves a distribute-array instance while disabling the full-join optimisation.
 pub fn breeding_program_distribute_no_full_join_python(
     xs: Vec<usize>,
     timeout: Option<u64>,
@@ -129,6 +131,7 @@ pub fn breeding_program_distribute_no_full_join_python(
 }
 
 #[pyo3::pyfunction]
+/// Solves a distribute-array instance using dominance pruning.
 pub fn breeding_program_distribute_dominance_python(
     xs: Vec<usize>,
     timeout: Option<u64>,
@@ -156,6 +159,7 @@ pub fn breeding_program_distribute_dominance_python(
 }
 
 #[pyo3::pyfunction]
+/// Solves a distribute-array instance using dominance pruning without full joins.
 pub fn breeding_program_distribute_dominance_no_full_join_python(
     xs: Vec<usize>,
     timeout: Option<u64>,
@@ -185,6 +189,7 @@ pub fn breeding_program_distribute_dominance_no_full_join_python(
 }
 
 #[pyo3::pyfunction]
+/// Solves a distribute-array instance with the diving search strategy enabled.
 pub fn breeding_program_distribute_diving_python(
     xs: Vec<usize>,
     timeout: Option<u64>,

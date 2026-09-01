@@ -117,10 +117,12 @@ impl<B> Segment<B> {
         self.e
     }
 
+    /// Creates a segment spanning the inclusive locus interval `s..=e` on `g`.
     pub fn new(s: usize, e: usize, g: B) -> Self {
         Self { s, e, g }
     }
 
+    /// Returns the gamete stored by this wrapper.
     pub fn gamete(&self) -> &B {
         &self.g
     }
@@ -130,6 +132,7 @@ type Seg = Segment<SingleChromGamete>;
 type SegW = Segment<WGam<SingleChromGenotype, SingleChromGamete>>;
 
 impl Seg {
+    /// Joins two adjacent gamete segments into one segment.
     pub fn join(&self, other: &Self) -> Self {
         assert!(self.s < other.s);
         // TODO: complete adjacency condition <27-05-24> //
@@ -145,6 +148,7 @@ impl Seg {
 }
 
 impl SegW {
+    /// Joins two adjacent gamete segments into one segment.
     pub fn join(&self, other: &Self) -> Self {
         assert!(self.s < other.s);
         // TODO: complete adjacency condition <27-05-24> //
@@ -159,6 +163,7 @@ impl SegW {
         }
     }
 
+    /// Joins two segments, reusing equivalent gametes from the supplied cache.
     pub fn join_with_store(&self, other: &Self, h: &mut HashMap<SingleChromGamete, WGa>) -> Self {
         assert!(self.s < other.s);
         let result = Self {

@@ -7,13 +7,17 @@ use svg::Document;
 use crate::abstract_plants::*;
 use crate::solution::BaseSolution;
 
+/// Constant used by the blocksize implementation.
 pub const BLOCKSIZE: usize = 10;
+/// Renders breeding-program values as Graphviz DOT graphs.
 pub trait Draw {
     /// Returns (width, height) of the viewBox needed to contain self.
     fn view_box_size(&self) -> Option<(usize, usize)>;
 
+    /// Writes a Graphviz representation of this value to the supplied writer.
     fn draw(&self) -> Group;
 
+    /// Writes a Graphviz representation of this value to a file.
     fn draw_to_file(&self, s: &str) -> io::Result<()> {
         let out = match self.view_box_size() {
             None => Document::new().add(self.draw()),
@@ -32,6 +36,7 @@ fn allele_colour(allele: Allele) -> String {
     }
 }
 
+/// Draws a genotype node and its ancestry in Graphviz format.
 pub fn draw_gen_base<A, B>(x: &A, offset: (i32, i32)) -> Group
 where
     A: Diploid<B>,
@@ -42,6 +47,7 @@ where
         .add(draw_gam_base::<B>(&x.lower(), (offset.0, offset.1 + 10)))
 }
 
+/// Draws a gamete node and its ancestry in Graphviz format.
 pub fn draw_gam_base<B>(x: &B, offset: (i32, i32)) -> Group
 where
     B: BioSize + Haploid,
@@ -63,6 +69,7 @@ where
         .fold(g, |d, square| d.add(square))
 }
 
+/// Draws a breeding history in Graphviz format.
 pub fn draw_base<A, B>(filename: &str, x: &A) -> io::Result<()>
 where
     A: BioSize + Diploid<B>,
@@ -73,6 +80,7 @@ where
     svg::save(filename, &out)
 }
 
+/// Draws genotype nodes in a tree representation.
 pub fn draw_tree_genotypes<A, B>(_tree: &BaseSolution) -> io::Result<()>
 where
     A: Draw + Eq + Hash + Clone,
@@ -81,6 +89,7 @@ where
     unimplemented!()
 }
 
+/// Draws gamete nodes in a tree representation.
 pub fn draw_tree_gametes<A, B>(_tree: &BaseSolution) -> io::Result<()>
 where
     B: Draw + Eq + Hash + Clone,
@@ -88,6 +97,7 @@ where
     unimplemented!()
 }
 
+/// Draws individual genotype nodes in a Graphviz graph.
 pub fn draw_individual_genotypes<A, B>(pop: &[WGen<A, B>]) -> Group
 where
     A: Genotype<B> + Diploid<B>,
@@ -126,6 +136,7 @@ where
 
 use crate::plants::bit_array::SingleChromGenotype;
 
+/// Builds a random-selection breeding program for the supplied population.
 pub fn create_random_selection(
     n_loci: usize,
     pop_0: Vec<SingleChromGenotype>,
@@ -140,6 +151,7 @@ pub fn create_random_selection(
     let _ = svg::save(filename, &output_svg);
 }
 
+/// Builds a dominance-aware random-selection breeding program.
 pub fn create_random_selection_dominance(
     n_loci: usize,
     pop_0: Vec<SingleChromGenotype>,

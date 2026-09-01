@@ -9,6 +9,7 @@ use std::fs;
 use std::io::Write;
 use std::rc::Rc;
 
+/// Configuration options controlling the distribute-array A* search.
 pub struct Config {
     full_join: bool,
     dominance: bool,
@@ -17,6 +18,7 @@ pub struct Config {
 }
 
 impl Config {
+    /// Configures full joins, dominance pruning, diving, and optional trace output.
     pub fn new(
         full_join: bool,
         dominance: bool,
@@ -33,6 +35,7 @@ impl Config {
 }
 
 #[derive(Debug)]
+/// Result and search statistics returned by the distribute-array A* solver.
 pub struct Output {
     expansions: usize,
     pushed_nodes: usize,
@@ -42,22 +45,27 @@ pub struct Output {
 }
 
 impl Output {
+    /// Returns the number of A* nodes expanded during the search.
     pub fn expansions(&self) -> usize {
         self.expansions
     }
 
+    /// Returns the number of nodes pushed onto the A* frontier.
     pub fn pushed_nodes(&self) -> usize {
         self.pushed_nodes
     }
 
+    /// Returns the number of child nodes created by branching.
     pub fn children_created_by_branching(&self) -> usize {
         self.children_created_by_branching
     }
 
+    /// Returns the schedule found by the search, if one exists.
     pub fn crossing_schedule(&self) -> Option<&CrossingSchedule> {
         self.crossing_schedule.as_ref()
     }
 
+    /// Returns the search objective, if a solution was found.
     pub fn objective(&self) -> Option<usize> {
         self.objective
     }
@@ -365,6 +373,7 @@ fn compute_crossing_schedule(path: &AstarNode) -> CrossingSchedule {
     WGen::from_gametes(&pop_g[0], &pop_g[0]).into()
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute_general(xs: &DistArray, config: &Config) -> Option<Output> {
     let mut output = Output {
         expansions: 0,
@@ -481,6 +490,7 @@ fn branching_general(node: &AstarNode, config: &Config) -> Vec<AstarNode> {
     }
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute(xs: &DistArray) -> Option<BaseSolution> {
     if xs.is_target() {
         return Some(BaseSolution {
@@ -534,6 +544,7 @@ pub fn breeding_program_distribute(xs: &DistArray) -> Option<BaseSolution> {
     Some(sol)
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute_dominance(xs: &DistArray) -> Option<BaseSolution> {
     let path = astar_dominance(xs)?;
     let mut node_ref = path.clone();
@@ -556,6 +567,7 @@ pub fn breeding_program_distribute_dominance(xs: &DistArray) -> Option<BaseSolut
     })
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute_diving(xs: &DistArray) -> Option<BaseSolution> {
     let path = diving(xs)?;
     let mut node_ref = path.clone();
@@ -578,6 +590,7 @@ pub fn breeding_program_distribute_diving(xs: &DistArray) -> Option<BaseSolution
     })
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute_no_full_join(xs: &DistArray) -> Option<BaseSolution> {
     let path = astar_no_full_join(xs)?;
     let mut node_ref = path.clone();
@@ -600,6 +613,7 @@ pub fn breeding_program_distribute_no_full_join(xs: &DistArray) -> Option<BaseSo
     })
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute_dominance_no_full_join(xs: &DistArray) -> Option<BaseSolution> {
     let path = astar_dominance_no_full_join(xs)?;
     let mut node_ref = path.clone();

@@ -14,6 +14,7 @@ type PyCrossingScheduleState = (
     Vec<usize>,
 );
 
+/// Result returned to Python for a complete solution, including its objective value.
 pub type PyBaseSolution = PyResult<
     Option<(
         Vec<Vec<Vec<i32>>>,
@@ -24,6 +25,7 @@ pub type PyBaseSolution = PyResult<
     )>,
 >;
 
+/// Result returned to Python for a solution represented without an objective value.
 pub type PyBaseSolutionNoObjective = PyResult<
     Option<(
         Vec<Vec<Vec<i32>>>,
@@ -34,11 +36,13 @@ pub type PyBaseSolutionNoObjective = PyResult<
 >;
 
 #[pyclass]
+/// Python wrapper around a recombination-rate resource model.
 pub struct PyRecRate {
     rec_rate: RecRate,
 }
 
 #[pyclass]
+/// Python wrapper around the single-point recombination-probability resource model.
 pub struct PySinglePointRecProb {
     rec_prob: SinglePointRecProb,
 }
@@ -148,11 +152,13 @@ fn gamete_from_biguint(x: BigUint, n_loci: usize) -> SingleChromGamete {
 
 #[pyclass(module = "eugene_pywrapper")]
 #[derive(Debug)]
+/// Python-serializable wrapper around a core crossing schedule.
 pub struct PyCrossingSchedule {
     crossing_schedule: CrossingSchedule,
 }
 
 impl PyCrossingSchedule {
+    /// Wraps a core crossing schedule for use by the Python bindings.
     pub fn new(crossing_schedule: CrossingSchedule) -> Self {
         Self { crossing_schedule }
     }

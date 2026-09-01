@@ -72,6 +72,7 @@ impl Crosspoint<u64, u32, ()> for u32 {
 }
 
 #[derive(Debug)]
+/// Single-crossover operator for the `u64`/`u32` chromosome representation.
 pub struct CrosspointSingleU64U32 {
     start: bool,
     len_prefix: usize,
@@ -82,9 +83,9 @@ impl CrosspointSingleU64U32 {
     ///
     /// # Arguments
     /// - `start`: A boolean indicating whether the crossover starts from the upper (true) or lower
-    /// (false) chromosome.
+    ///   (false) chromosome.
     /// - `len_prefix`: The number of bits to take from the starting chromosome. Must be between 0
-    /// and 31 inclusive.
+    ///   and 31 inclusive.
     ///
     /// # Panics
     /// Panics if `len_prefix` is greater than 31, as this would consume too many bits for a

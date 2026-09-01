@@ -24,6 +24,7 @@ use std::ops::{Deref, DerefMut};
 // Description: A simple array-like structure that describes which gamete owns which locus.
 // Each locus is owned by exactly one gamete, and each gamete can own multiple loci.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+/// Array encoding of how favourable loci are distributed across source chromosomes.
 pub struct DistArray(Vec<usize>);
 
 impl DistArray {
@@ -50,6 +51,7 @@ impl DistArray {
         self.0.iter().max().map_or(0, |&max| max + 1)
     }
 
+    /// Reports whether target.
     pub fn is_target(&self) -> bool {
         let first = self[0];
         self.iter().all(|&x| x == first)
@@ -182,6 +184,7 @@ impl DistArray {
         Some((0..n - 1).collect::<DistArray>())
     }
 
+    /// Changes the array length, filling appended entries with `fill_value`.
     pub fn resize(&mut self, new_size: usize, fill_value: usize) {
         if new_size < self.len() {
             self.0.truncate(new_size);
@@ -271,6 +274,7 @@ impl<'a> FromIterator<&'a usize> for DistArray {
 // Generate all possible redistributions of the DistArray xs
 // Returns a vector of tuples (DistArray, gx, gy) where gx and gy are the two gametes that were
 // merged to create the new DistArray. Assumes that xs has at least 2 gametes.
+/// Generates redistributions.
 pub fn generate_redistributions(xs: &DistArray) -> Vec<(DistArray, usize, usize)> {
     let n_loci = xs.n_loci();
     let n_pop = xs.n_pop();
@@ -329,6 +333,7 @@ pub fn generate_redistributions(xs: &DistArray) -> Vec<(DistArray, usize, usize)
     out
 }
 
+/// Returns whether producing the requested interval requires a multipoint crossover.
 pub fn requires_multipoint(zs: &DistArray, xs: &DistArray, i: usize) -> bool {
     let g = zs[i];
     let mut swaps = -1;
@@ -345,6 +350,7 @@ pub fn requires_multipoint(zs: &DistArray, xs: &DistArray, i: usize) -> bool {
     false
 }
 
+/// Removes redundant entries from a distribute-array representation.
 pub fn simplify_dist_array(xs: &DistArray) -> DistArray {
     let mut mapping = vec![None; xs.n_pop()];
     let mut next = 0;
@@ -359,6 +365,7 @@ pub fn simplify_dist_array(xs: &DistArray) -> DistArray {
     DistArray(new_data)
 }
 
+/// Returns the canonical form of a distribute-array representation.
 pub fn canonical_dist_array(xs: &DistArray) -> DistArray {
     let mut zs = xs.clone();
     let n_loci = zs.len();
@@ -401,6 +408,7 @@ impl Ord for DistArray {
 }
 
 #[derive(Clone, Debug)]
+/// Distribution array wrapper with the ordering used by search algorithms.
 pub struct OrderedDistArray(pub DistArray);
 
 impl PartialEq for OrderedDistArray {
@@ -464,6 +472,7 @@ impl Ord for OrderedDistArray {
     }
 }
 
+/// Returns the first pair of intervals that can be fully joined.
 pub fn first_full_join(xs: &DistArray) -> Option<(DistArray, usize, usize)> {
     let n_loci = xs.n_loci();
     let n_pop = xs.n_pop();
@@ -494,6 +503,7 @@ pub fn first_full_join(xs: &DistArray) -> Option<(DistArray, usize, usize)> {
     None
 }
 
+/// Randomly selects redistribution.
 pub fn random_redistribution(xs: &DistArray, rng: &mut impl Rng) -> (DistArray, usize, usize) {
     let n_pop = xs.n_pop();
     debug_assert!(n_pop >= 2);
@@ -526,6 +536,7 @@ pub fn random_redistribution(xs: &DistArray, rng: &mut impl Rng) -> (DistArray, 
     (zs, gx, gy)
 }
 
+/// Iterator that generates distribution-array instances of a fixed size.
 pub struct DistArrayGenerator {
     n_loci: usize,
     xs: DistArray,
@@ -534,6 +545,7 @@ pub struct DistArrayGenerator {
 }
 
 impl DistArrayGenerator {
+    /// Creates a generator for distribution arrays with `n_loci` loci.
     pub fn new(n_loci: usize) -> Self {
         Self {
             n_loci,
@@ -543,6 +555,7 @@ impl DistArrayGenerator {
         }
     }
 
+    /// Creates a generator seeded with the supplied distribution array.
     pub fn from_dist_array(xs: &DistArray) -> Self {
         let n_loci = xs.n_loci();
         Self {

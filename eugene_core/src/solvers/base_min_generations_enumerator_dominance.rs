@@ -4,6 +4,7 @@ use crate::plants::dist_array::DistArray;
 use crate::solution::{BaseSolution, Objective};
 use std::collections::HashSet;
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program(n_loci: usize, pop_0: &[SingleChromGenotype]) -> Option<BaseSolution> {
     let ideotype = SingleChromGenotype::ideotype(n_loci);
     if pop_0.contains(&ideotype) {
@@ -51,6 +52,7 @@ pub fn breeding_program(n_loci: usize, pop_0: &[SingleChromGenotype]) -> Option<
     Some(wx_star.to_base_sol(n_loci, Objective::Generations))
 }
 
+/// Computes a lower bound on generations using dominance relations.
 pub fn min_generations_dominator(n_loci: usize, pop_0: &[SingleChromGenotype]) -> usize {
     let ideotype = SingleChromGenotype::ideotype(n_loci);
     if pop_0.contains(&ideotype) {
@@ -98,12 +100,14 @@ pub fn min_generations_dominator(n_loci: usize, pop_0: &[SingleChromGenotype]) -
     gen + 1
 }
 
+/// Computes a breeding program for the supplied instance.
 pub fn breeding_program_distribute(xs: &DistArray) -> Option<BaseSolution> {
     let n_loci = xs.n_loci();
     let pop_0 = SingleChromGenotype::init_pop_distribute(xs);
     breeding_program(n_loci, &pop_0)
 }
 
+/// Filters values that are dominated by another value.
 pub fn filter_non_dominating<T, D>(s: impl IntoIterator<Item = T>) -> Vec<T>
 where
     D: Dominance<T>,
@@ -131,6 +135,7 @@ where
         .collect()
 }
 
+/// Filters values that are dominated by another value.
 pub fn filter_non_dominating_key<T, U, F, D>(s: impl IntoIterator<Item = T>, key: F) -> Vec<T>
 where
     F: Fn(&T) -> &U,
@@ -197,6 +202,7 @@ pub fn filter_non_dominating_fn<T>(
         .collect()
 }
 
+/// Iterator adaptor that yields only non-dominated items.
 pub struct NonDominating<F, I: Iterator> {
     dom: F,
     arr: Vec<I::Item>,
@@ -205,6 +211,7 @@ pub struct NonDominating<F, I: Iterator> {
 }
 
 impl<F, I: Iterator> NonDominating<F, I> {
+    /// Collects an iterator and initializes dominance filtering with `dom`.
     pub fn new(iter: I, dom: F) -> Self {
         let arr: Vec<I::Item> = iter.collect();
         let n_rem = arr.len();
@@ -251,7 +258,9 @@ where
     }
 }
 
+/// Extension trait for constructing iterators that filter dominated items.
 pub trait IteratorNonDominating: IntoIterator + Sized {
+    /// Returns an iterator that removes items dominated by an earlier item.
     fn filter_non_dominating_fn<F>(self, dom: F) -> NonDominating<F, Self::IntoIter>
     where
         F: FnMut(&<Self as IntoIterator>::Item, &<Self as IntoIterator>::Item) -> bool;

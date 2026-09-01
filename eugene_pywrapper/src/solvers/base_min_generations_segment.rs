@@ -51,6 +51,7 @@ pub fn breeding_program_python(
 
 #[pyo3::pyfunction]
 #[pyo3(name = "mingen_answer")]
+/// Returns the minimum generation count obtained by the segment formulation.
 pub fn mingen_answer_segment(
     n_loci: usize,
     pop_0: Vec<Vec<Vec<bool>>>,

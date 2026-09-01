@@ -1,3 +1,4 @@
+/// Placeholder for enumerating collections of subsets that cover an instance.
 pub fn enumerate_covering_subsets<S>(_subsets: Vec<S>) {
     unimplemented!();
 }

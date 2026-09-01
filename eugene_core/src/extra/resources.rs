@@ -4,18 +4,27 @@ use std::ops::Deref;
 use crate::abstract_plants::*;
 
 #[derive(Debug, Clone)]
+/// Resource model parameterized by recombination rates between adjacent loci.
 pub struct RecRate {
     rec_between_loci: Vec<f64>,
 }
 
 #[derive(Debug, Clone)]
+/// Resource model using single-point recombination probabilities between adjacent loci.
 pub struct SinglePointRecProb {
     rec_between_loci: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// Error returned when recombination rates cannot be converted to single-point probabilities.
 pub enum RecRateConversionError {
-    InvalidRate { index: usize, rate: f64 },
+    /// A supplied recombination-rate value is outside the accepted interval.
+    InvalidRate {
+        /// Position of the invalid value in the input rate vector.
+        index: usize,
+        /// Supplied rate, which must lie between zero and one half inclusive.
+        rate: f64,
+    },
 }
 
 impl fmt::Display for RecRateConversionError {
@@ -31,7 +40,9 @@ impl fmt::Display for RecRateConversionError {
 
 impl std::error::Error for RecRateConversionError {}
 
+/// Computes the resource requirement of a crossing under a recombination model.
 pub trait ResourceModel {
+    /// Returns the resources needed to obtain `z` by crossing `x` and `y`.
     fn crossing_resources<A, B>(&self, gamma: f64, x: &A, y: &A, z: &A) -> usize
     where
         A: Diploid<B>,
@@ -44,10 +55,12 @@ fn validate_single_point_rec_probs(rec_between_loci: &[f64]) {
 }
 
 impl RecRate {
+    /// Creates a resource model from per-interval recombination rates.
     pub fn new(rec_between_loci: Vec<f64>) -> Self {
         Self { rec_between_loci }
     }
 
+    /// Returns the probability that genotype `x` produces gamete `gx`.
     pub fn probability_gamete<A, B>(&self, x: &A, gx: &B) -> f64
     where
         A: Diploid<B>,
@@ -117,11 +130,13 @@ impl RecRate {
 }
 
 impl SinglePointRecProb {
+    /// Creates a single-point model from per-interval recombination probabilities.
     pub fn new(rec_between_loci: Vec<f64>) -> Self {
         validate_single_point_rec_probs(&rec_between_loci);
         Self { rec_between_loci }
     }
 
+    /// Returns the probability that genotype `x` produces gamete `gx`.
     pub fn probability_gamete<A, B>(&self, x: &A, gx: &B) -> f64
     where
         A: Diploid<B>,
@@ -230,6 +245,7 @@ impl SinglePointRecProb {
         cost_of_crossing(gamma, px, py)
     }
 
+    /// Returns the number of loci described by this recombination model.
     pub fn n_loci(&self) -> usize {
         self.rec_between_loci.len() + 1
     }
@@ -313,6 +329,7 @@ impl TryFrom<&RecRate> for SinglePointRecProb {
 }
 
 impl RecRate {
+    /// Returns the number of loci described by this recombination model.
     pub fn n_loci(&self) -> usize {
         self.rec_between_loci.len() + 1
     }
@@ -334,6 +351,7 @@ impl Deref for SinglePointRecProb {
     }
 }
 
+/// Computes the resource cost of a crossing under the supplied model.
 pub fn cost_of_crossing(gamma: f64, px: f64, py: f64) -> f64 {
     assert!((0.0..=1.0).contains(&gamma));
     assert!((0.0..=1.0).contains(&px));

@@ -49,6 +49,7 @@ pub fn breeding_program_python(
 
 #[pyo3::pyfunction]
 #[pyo3(name = "mingen_answer")]
+/// Returns the minimum generation count found with dominance pruning.
 pub fn mingen_answer_dominance(
     n_loci: usize,
     pop_0: Vec<Vec<Vec<bool>>>,
@@ -78,6 +79,7 @@ pub fn mingen_answer_dominance(
 }
 
 #[pyo3::pyfunction]
+/// Finds a dominance-pruned minimum-generation program from a distribute array.
 pub fn breeding_program_distribute_python(xs: Vec<usize>, timeout: Option<u64>) -> PyBaseSolution {
     let xs = DistArray::from(xs);
     let (tx, rx) = mpsc::channel();

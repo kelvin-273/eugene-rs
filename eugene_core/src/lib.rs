@@ -43,7 +43,7 @@ mod tests {
     fn _main7() -> io::Result<()> {
         let mut lines = io::stdin().lines();
         while let Some(Ok(s)) = lines.next() {
-            println!("string: {}", &s);
+            println!("string: {}", s);
             let (n_loci, pop0) = instance_generators::parse_homozygous(&s);
             dbg!(&n_loci);
             dbg!(&pop0);

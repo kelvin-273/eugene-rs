@@ -1,5 +1,6 @@
 use crate::abstract_plants::*;
 use crate::plants::bit_array::*;
+use crate::plants::dist_array::DistArray;
 use std::collections::HashMap;
 
 /// A triple containing a start-point `s`, end-point `e`, and gamete `g` used to represent a
@@ -18,7 +19,9 @@ impl<B> Segment<B> {
     /// Returns the start point of the segment.
     ///
     /// ```
-    /// let seg = Segment { s: 2, e, 4, g: SingleChromGamete::from_str("00111000110") };
+    /// use eugene_core::plants::bit_array::SingleChromGamete;
+    /// use eugene_core::solvers::base_min_generations_segment::Segment;
+    /// let seg = Segment::new(2, 4, SingleChromGamete::from_str("00111000110"));
     /// assert_eq!(2, seg.start())
     /// ```
     pub fn start(&self) -> usize {
@@ -28,11 +31,17 @@ impl<B> Segment<B> {
     /// Returns the end point of the segment.
     ///
     /// ```
-    /// let seg = Segment { s: 2, e, 4, g: SingleChromGamete::from_str("00111000110") };
-    /// assert_eq!(4, seg.start())
+    /// use eugene_core::plants::bit_array::SingleChromGamete;
+    /// use eugene_core::solvers::base_min_generations_segment::Segment;
+    /// let seg = Segment::new(2, 4, SingleChromGamete::from_str("00111000110"));
+    /// assert_eq!(4, seg.end())
     /// ```
     pub fn end(&self) -> usize {
         self.e
+    }
+
+    pub fn new(s: usize, e: usize, g: B) -> Self {
+        Self { s, e, g }
     }
 
     pub fn gamete(&self) -> &B {
@@ -99,7 +108,7 @@ impl SegW {
 /// - has to have two genotypes
 pub fn breeding_program(
     n_loci: usize,
-    pop_0: &Vec<SingleChromGenotype>,
+    pop_0: &[SingleChromGenotype],
 ) -> Option<WGen<SingleChromGenotype, SingleChromGamete>> {
     // Return solution if trivial
     let ideotype = SingleChromGenotype::ideotype(n_loci);
@@ -129,14 +138,22 @@ pub fn breeding_program(
     Some(WGen::from_gametes(&min_segments[0].g, &min_segments[0].g))
 }
 
+pub fn breeding_program_distribute(
+    xs: &DistArray,
+) -> Option<WGen<SingleChromGenotype, SingleChromGamete>> {
+    let n_loci = xs.n_loci();
+    let pop_0 = SingleChromGenotype::init_pop_distribute(xs);
+    breeding_program(n_loci, &pop_0)
+}
+
 /// Finds the number of generations required to construct the ideotype from pop_0.
 /// Assumes that the ideotype is not in pop_0.
-pub fn min_generations(n_loci: usize, pop_0: &Vec<SingleChromGenotype>) -> usize {
+pub fn min_generations(n_loci: usize, pop_0: &[SingleChromGenotype]) -> usize {
     let n_segments = n_min_covering_segments(n_loci, pop_0);
     (n_segments as f64).log2().ceil() as usize + 1
 }
 
-pub fn n_min_covering_segments(n_loci: usize, pop_0: &Vec<SingleChromGenotype>) -> usize {
+pub fn n_min_covering_segments(n_loci: usize, pop_0: &[SingleChromGenotype]) -> usize {
     let mut segment_pigeonholes: Vec<Option<SegL>> = vec![None; n_loci];
 
     // Fill each hole with the largest segment that starts at s
@@ -188,7 +205,7 @@ pub fn n_min_covering_segments(n_loci: usize, pop_0: &Vec<SingleChromGenotype>) 
 
 /// Given a vector of segments, returns the minimum cardinality subset of segments that covers
 /// {0..n_loci-1}.
-pub fn min_covering_segments(n_loci: usize, pop_0: &Vec<SingleChromGenotype>) -> Vec<SegW> {
+pub fn min_covering_segments(n_loci: usize, pop_0: &[SingleChromGenotype]) -> Vec<SegW> {
     let mut segment_pigeonholes: Vec<Option<SegL>> = vec![None; n_loci];
 
     // Fill each hole with the largest segment that starts at s
@@ -502,7 +519,7 @@ mod tests {
     fn min_segments_test() {
         let segments = min_covering_segments(
             3,
-            &vec![
+            &[
                 SingleChromGenotype::from_str("010", "010"),
                 SingleChromGenotype::from_str("101", "101"),
             ],
@@ -515,8 +532,7 @@ mod tests {
                 .collect::<Vec<(usize, usize)>>()
         );
 
-        let segments =
-            min_covering_segments(4, &vec![SingleChromGenotype::from_str("0101", "1010")]);
+        let segments = min_covering_segments(4, &[SingleChromGenotype::from_str("0101", "1010")]);
         assert_eq!(
             vec![(0, 1), (2, 3)],
             segments
@@ -577,7 +593,7 @@ mod tests {
         use crate::solvers::base_min_generations_enumerator_dominance;
         let n_loci = 17;
         let n_pop = 6;
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         for _ in 0..20 {
             let pop_0 = SingleChromGenotype::init_pop_random(&mut rng, n_loci, n_pop);
 

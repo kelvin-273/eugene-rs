@@ -27,8 +27,16 @@ pub mod solvers;
 #[pymodule]
 #[pyo3(name = "eugene_pywrapper")]
 fn eugene_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<solution::PyCrossingSchedule>()?;
+
+    let utils = PyModule::new(m.py(), "utils")?;
+    utils.add_class::<solution::PyCrossingSchedule>()?;
+    utils.add_class::<solution::PyRecRate>()?;
+    utils.add_class::<solution::PySinglePointRecProb>()?;
+
     let min_gen = PyModule::new(m.py(), "min_gen")?;
     let min_cross = PyModule::new(m.py(), "min_cross")?;
+    let min_res = PyModule::new(m.py(), "min_res")?;
 
     let mg_naive1 = PyModule::new(m.py(), "naive1")?;
     let mg_naive2 = PyModule::new(m.py(), "naive2")?;
@@ -36,6 +44,11 @@ fn eugene_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     mg_naive1.add_function(wrap_pyfunction!(
         solvers::base_min_generations_enumerator::breeding_program_python,
+        &mg_naive1
+    )?)?;
+
+    mg_naive1.add_function(wrap_pyfunction!(
+        solvers::base_min_generations_enumerator::breeding_program_distribute_python,
         &mg_naive1
     )?)?;
 
@@ -50,12 +63,22 @@ fn eugene_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
 
     mg_naive2.add_function(wrap_pyfunction!(
+        solvers::base_min_generations_enumerator_dominance::breeding_program_distribute_python,
+        &mg_naive2
+    )?)?;
+
+    mg_naive2.add_function(wrap_pyfunction!(
         solvers::base_min_generations_enumerator_dominance::mingen_answer_dominance,
         &mg_naive2
     )?)?;
 
     mg_segment.add_function(wrap_pyfunction!(
         solvers::base_min_generations_segment::breeding_program_python,
+        &mg_segment
+    )?)?;
+
+    mg_segment.add_function(wrap_pyfunction!(
+        solvers::base_min_generations_segment::breeding_program_distribute_python,
         &mg_segment
     )?)?;
 
@@ -106,7 +129,49 @@ fn eugene_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     //min_cross.add_submodule(&mc_mip)?;
     min_cross.add_submodule(&mc_distribute_astar)?;
 
+    let mr_sampling = PyModule::new(m.py(), "sampling")?;
+    let mr_greedy_dom = PyModule::new(m.py(), "greedy_dom")?;
+
+    mr_sampling.add_function(wrap_pyfunction!(
+        solvers::base_min_resources_sampling::breeding_program_python,
+        &mr_sampling
+    )?)?;
+
+    mr_sampling.add_function(wrap_pyfunction!(
+        solvers::base_min_resources_sampling::breeding_program_distribute_python,
+        &mr_sampling
+    )?)?;
+
+    mr_greedy_dom.add_function(wrap_pyfunction!(
+        solvers::base_min_resources_greedy::breeding_program_python,
+        &mr_greedy_dom
+    )?)?;
+
+    mr_greedy_dom.add_function(wrap_pyfunction!(
+        solvers::base_min_resources_greedy::breeding_program_distribute_python,
+        &mr_greedy_dom
+    )?)?;
+
+    // MinRes versions of the min_gen and min_cross algorithms
+    mg_segment.add_function(wrap_pyfunction!(
+        solvers::base_min_generations_segment::breeding_program_minres_python,
+        &mg_segment
+    )?)?;
+    mg_segment.add_function(wrap_pyfunction!(
+        solvers::base_min_generations_segment::breeding_program_distribute_minres_python,
+        &mg_segment
+    )?)?;
+    mc_distribute_astar.add_function(wrap_pyfunction!(
+        solvers::base_min_crossings_distribute_astar::breeding_program_distribute_minres_python,
+        &mc_distribute_astar
+    )?)?;
+
+    min_res.add_submodule(&mr_sampling)?;
+    min_res.add_submodule(&mr_greedy_dom)?;
+
+    m.add_submodule(&utils)?;
     m.add_submodule(&min_gen)?;
     m.add_submodule(&min_cross)?;
+    m.add_submodule(&min_res)?;
     Ok(())
 }

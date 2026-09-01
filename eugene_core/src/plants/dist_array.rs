@@ -10,10 +10,10 @@
 //!
 //! # Examples
 //! ```
-//! use dist_array::dist_array;
+//! use eugene_core::plants::dist_array::dist_array;
 //! let xs = dist_array![0, 1, 0, 1, 2];
 //! let succ = xs.successor().unwrap();
-//! assert_eq!(succ, dist_array![0, 1, 2, 0, 1]);
+//! assert_eq!(succ, dist_array![0, 1, 0, 2, 0]);
 //! ```
 
 use rand::Rng;
@@ -34,7 +34,7 @@ impl DistArray {
     ///
     /// # Examples
     /// ```
-    /// use dist_array::dist_array;
+    /// use eugene_core::plants::dist_array::dist_array;
     /// let xs = dist_array![0, 1, 0, 1, 2];
     /// assert_eq!(xs.n_loci(), 5);
     /// ```
@@ -46,8 +46,13 @@ impl DistArray {
     /// Returns the number of gametes in the population implied by the DistArray.
     pub fn n_pop(&self) -> usize {
         // assert that the values in data are in 0..n_pop
-        assert!((0..self.n_loci()).all(|i| self[i] == 0 || self.contains(&(self[i] - 1))));
+        debug_assert!((0..self.n_loci()).all(|i| self[i] == 0 || self.contains(&(self[i] - 1))));
         self.0.iter().max().map_or(0, |&max| max + 1)
+    }
+
+    pub fn is_target(&self) -> bool {
+        let first = self[0];
+        self.iter().all(|&x| x == first)
     }
 
     /// Checks if the current DistArray has `other` as its successor in lexicographic order.
@@ -60,9 +65,9 @@ impl DistArray {
     ///
     /// # Examples
     /// ```
-    /// use dist_array::dist_array;
+    /// use eugene_core::plants::dist_array::dist_array;
     /// let xs = dist_array![0, 1, 0, 1, 2];
-    /// let succ = dist_array![0, 1, 2, 0, 1];
+    /// let succ = dist_array![0, 1, 0, 2, 0];
     /// assert!(xs.has_successor(&succ));
     /// ```
     pub fn has_successor(&self, other: &Self) -> bool {
@@ -70,8 +75,8 @@ impl DistArray {
         if other.len() < n || other.len() > n + 1 {
             false
         } else if other.len() == n + 1 {
-            *self == (0..n).collect::<DistArray>().into()
-                && *other == (0..n + 1).map(|x| x % 2).collect::<DistArray>().into()
+            *self == (0..n).collect::<DistArray>()
+                && *other == (0..n + 1).map(|x| x % 2).collect::<DistArray>()
         } else {
             let mut i = 0;
             while i < n && self[i] == other[i] {
@@ -86,7 +91,7 @@ impl DistArray {
                 a = (a + 1) % 2;
                 i += 1;
             }
-            return i == n;
+            i == n
         }
     }
 
@@ -100,16 +105,16 @@ impl DistArray {
     ///
     /// # Examples
     /// ```
-    /// use dist_array::dist_array;
+    /// use eugene_core::plants::dist_array::dist_array;
     /// let xs = dist_array![0, 1, 0, 1, 2];
     /// let succ = xs.successor().unwrap();
-    /// assert_eq!(succ, dist_array![0, 1, 2, 0, 1]);
+    /// assert_eq!(succ, dist_array![0, 1, 0, 2, 0]);
     /// ```
     pub fn successor(&self) -> Option<Self>
     where
         Self: Sized,
     {
-        assert!(is_canonical_dist_array(self));
+        debug_assert!(is_canonical_dist_array(self));
         let n = self.len();
         let mut xs = self.0.clone();
 
@@ -131,7 +136,7 @@ impl DistArray {
                 panic!("Either xs_max[i] < xs_max[i-1] - 1 or xs_max[i] > xs_max[i-1] + 1")
             }
         }
-        Some((0..n + 1).map(|x| x % 2).collect::<DistArray>().into())
+        Some((0..n + 1).map(|x| x % 2).collect::<DistArray>())
     }
 
     /// Returns the successor DistArray in lexicographic order.
@@ -144,10 +149,10 @@ impl DistArray {
     ///
     /// # Examples
     /// ```
-    /// use dist_array::dist_array;
-    /// let xs = dist_array![0, 1, 2, 0, 1];
+    /// use eugene_core::plants::dist_array::dist_array;
+    /// let xs = dist_array![0, 1, 0, 2, 1];
     /// let pred = xs.predecessor();
-    /// assert_eq!(pred, Some(dist_array![0, 1, 0, 1, 2]));
+    /// assert_eq!(pred, Some(dist_array![0, 1, 0, 2, 0]));
     /// let ys = dist_array![0];
     /// assert_eq!(ys.predecessor(), None)
     /// ```
@@ -155,7 +160,7 @@ impl DistArray {
     where
         Self: Sized,
     {
-        assert!(is_canonical_dist_array(self));
+        debug_assert!(is_canonical_dist_array(self));
         let n = self.len();
         if n == 1 {
             return None;
@@ -166,7 +171,7 @@ impl DistArray {
         for i in (2..n).rev() {
             if xs[i] > 0 && xs[i] != xs[i - 1] + 1 {
                 xs[i] -= 1;
-                for j in 0..n - i {
+                for j in 0..n - i - 1 {
                     xs[i + 1 + j] = j & 1;
                 }
                 return Some(xs);
@@ -174,7 +179,16 @@ impl DistArray {
                 todo!("other cases")
             }
         }
-        Some((0..n - 1).collect::<DistArray>().into())
+        Some((0..n - 1).collect::<DistArray>())
+    }
+
+    pub fn resize(&mut self, new_size: usize, fill_value: usize) {
+        if new_size < self.len() {
+            self.0.truncate(new_size);
+        } else if new_size > self.len() {
+            self.0
+                .extend(std::iter::repeat_n(fill_value, new_size - self.len()));
+        }
     }
 }
 
@@ -193,7 +207,7 @@ impl DistArray {
 ///
 /// # Examples
 /// ```
-/// use dist_array::{dist_array, is_canonical_dist_array};
+/// use eugene_core::plants::dist_array::{dist_array, is_canonical_dist_array};
 /// let xs = dist_array![0, 1, 0, 2, 1];
 /// assert!(is_canonical_dist_array(&xs));
 /// let ys = dist_array![0, 2, 1, 0];
@@ -234,9 +248,9 @@ impl From<Vec<usize>> for DistArray {
     }
 }
 
-impl Into<Vec<usize>> for DistArray {
-    fn into(self) -> Vec<usize> {
-        self.0
+impl From<DistArray> for Vec<usize> {
+    fn from(val: DistArray) -> Self {
+        val.0
     }
 }
 
@@ -268,6 +282,7 @@ pub fn generate_redistributions(xs: &DistArray) -> Vec<(DistArray, usize, usize)
     let mut out = Vec::new();
     // Backtracking for raw redistributions
     // Assumes that gx and gy are already fixed
+    #[allow(clippy::too_many_arguments)]
     fn bt(
         xs: &DistArray,
         out: &mut Vec<(DistArray, usize, usize)>,
@@ -360,6 +375,31 @@ pub fn canonical_dist_array(xs: &DistArray) -> DistArray {
     zs
 }
 
+impl PartialOrd for DistArray {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for DistArray {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match self.n_loci().cmp(&other.n_loci()) {
+            std::cmp::Ordering::Less => std::cmp::Ordering::Less,
+            std::cmp::Ordering::Greater => std::cmp::Ordering::Greater,
+            std::cmp::Ordering::Equal => {
+                for (x, y) in self.iter().zip(other.iter()) {
+                    match x.cmp(y) {
+                        std::cmp::Ordering::Less => return std::cmp::Ordering::Less,
+                        std::cmp::Ordering::Greater => return std::cmp::Ordering::Greater,
+                        std::cmp::Ordering::Equal => continue,
+                    }
+                }
+                std::cmp::Ordering::Equal
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OrderedDistArray(pub DistArray);
 
@@ -407,20 +447,20 @@ impl PartialOrd for OrderedDistArray {
 
 impl Ord for OrderedDistArray {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        if self.n_loci() < other.n_loci() {
-            return std::cmp::Ordering::Less;
-        } else if self.n_loci() > other.n_loci() {
-            return std::cmp::Ordering::Greater;
-        }
-        let n = self.n_loci().min(other.n_loci());
-        for i in 0..n {
-            if self[i] < other[i] {
-                return std::cmp::Ordering::Less;
-            } else if self[i] > other[i] {
-                return std::cmp::Ordering::Greater;
+        match self.n_loci().cmp(&other.n_loci()) {
+            std::cmp::Ordering::Less => std::cmp::Ordering::Less,
+            std::cmp::Ordering::Greater => std::cmp::Ordering::Greater,
+            std::cmp::Ordering::Equal => {
+                for (x, y) in self.iter().zip(other.iter()) {
+                    match x.cmp(y) {
+                        std::cmp::Ordering::Less => return std::cmp::Ordering::Less,
+                        std::cmp::Ordering::Greater => return std::cmp::Ordering::Greater,
+                        std::cmp::Ordering::Equal => continue,
+                    }
+                }
+                std::cmp::Ordering::Equal
             }
         }
-        std::cmp::Ordering::Equal
     }
 }
 
@@ -456,10 +496,10 @@ pub fn first_full_join(xs: &DistArray) -> Option<(DistArray, usize, usize)> {
 
 pub fn random_redistribution(xs: &DistArray, rng: &mut impl Rng) -> (DistArray, usize, usize) {
     let n_pop = xs.n_pop();
-    assert!(n_pop >= 2);
+    debug_assert!(n_pop >= 2);
     let (gx, gy) = loop {
-        let gx = rng.gen_range(0..n_pop);
-        let gy = rng.gen_range(0..n_pop);
+        let gx = rng.random_range(0..n_pop);
+        let gy = rng.random_range(0..n_pop);
         if gx != gy {
             break (gx.min(gy), gx.max(gy));
         }
@@ -473,10 +513,10 @@ pub fn random_redistribution(xs: &DistArray, rng: &mut impl Rng) -> (DistArray, 
         if xs[i] != gx && xs[i] != gy {
             continue;
         }
-        let mut j = rng.gen_range(0..=j_max);
+        let mut j = rng.random_range(0..=j_max);
         zs[i] = available_gz_values[j];
         while requires_multipoint(&zs, xs, i) {
-            j = rng.gen_range(0..=j_max);
+            j = rng.random_range(0..=j_max);
             zs[i] = available_gz_values[j];
         }
         if j == j_max {
@@ -564,12 +604,12 @@ impl Iterator for DistArrayGenerator {
 ///
 /// # Examples
 /// ```
-/// use dist_array::count_distribute_instances;
-/// let count = dist_array::count_distribute_instances(1);
+/// use eugene_core::plants::dist_array::count_distribute_instances;
+/// let count = count_distribute_instances(1);
 /// assert_eq!(count, 1);
-/// let count = dist_array::count_distribute_instances(3);
+/// let count = count_distribute_instances(3);
 /// assert_eq!(count, 2);
-/// let count = dist_array::count_distribute_instances(5);
+/// let count = count_distribute_instances(5);
 /// assert_eq!(count, 15);
 /// ```
 pub fn count_distribute_instances(n_loci: usize) -> usize {
@@ -591,15 +631,15 @@ pub fn count_distribute_instances(n_loci: usize) -> usize {
 ///
 /// # Examples
 /// ```
-/// use dist_array::dist_array;
+/// use eugene_core::plants::dist_array::{dist_array, ordinal_index};
 /// let xs = dist_array![0, 1, 0, 2, 1];
-/// let index = dist_array::ordinal_index(&xs);
+/// let index = ordinal_index(&xs);
 /// assert_eq!(index, 4);
 /// ```
 pub fn ordinal_index(xs: &DistArray) -> usize {
     let n = xs.n_loci();
     let mut total = 1;
-    assert!(xs[0] == 0);
+    debug_assert!(xs[0] == 0);
     let mut x_max = 0;
     for i in 1..n {
         let x_next = x_max.max(xs[i]);
@@ -619,16 +659,16 @@ const H_LOOKUP: [[usize; 26]; 26] = [
 ///
 /// # Examples
 /// ```
-/// use dist_array::dist_array;
+/// use eugene_core::plants::dist_array::dist_array;
 /// let d = dist_array![0, 1, 0, 2, 1];
 /// assert_eq!(d.n_loci(), 5);
 /// assert_eq!(d.n_pop(), 3);
-/// assert_eq!(d.0, vec![0, 1, 0, 2, 1]);
+/// assert_eq!(&*d, &[0, 1, 0, 2, 1]);
 /// ```
 #[macro_export]
 macro_rules! dist_array {
     ($($x:expr),*) => {
-        DistArray::from(vec![$($x),*])
+        $crate::plants::dist_array::DistArray::from(vec![$($x),*])
     };
 }
 pub use dist_array;

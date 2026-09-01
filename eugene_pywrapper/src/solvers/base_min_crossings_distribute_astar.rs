@@ -1,6 +1,7 @@
-use crate::solution::PyBaseSolution;
+use crate::solution::{PyBaseSolution, PyCrossingSchedule};
 use eugene_core::solvers::base_min_crossings_distribute_astar;
-use eugene_core::solvers::base_min_crossings_distribute_astar::{Config, DistArray};
+use eugene_core::solvers::base_min_crossings_distribute_astar::Config;
+use pyo3::PyResult;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -10,7 +11,32 @@ pub struct Output {
     expansions: usize,
     pushed_nodes: usize,
     children_created_by_branching: usize,
+    crossing_schedule: Option<PyCrossingSchedule>,
     objective: Option<usize>,
+}
+
+/// Computes an optimal crossing schedule given a distribute array `xs`.
+///
+/// For now, only the objective is computed.
+#[pyo3::pyfunction]
+pub fn breeding_program_distribute_minres_python(
+    xs: Vec<usize>,
+    timeout: Option<u64>,
+) -> PyResult<Option<PyCrossingSchedule>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let res = base_min_crossings_distribute_astar::breeding_program_distribute_general(
+            &xs.into(),
+            &Config::new(true, true, false, None),
+        )
+        .map(|res| PyCrossingSchedule::new(res.crossing_schedule().unwrap().clone()));
+        let _ = tx.send(res);
+    });
+    let res = rx
+        .recv_timeout(Duration::new(timeout.unwrap_or(u64::MAX), 0))
+        .ok()
+        .flatten();
+    Ok(res)
 }
 
 /// Returns the number of crossings required for distribute array `xs` along with several other
@@ -28,10 +54,10 @@ pub fn breeding_program_distribute_general_python(
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let res = base_min_crossings_distribute_astar::breeding_program_distribute_general(
-            &xs,
+            &xs.into(),
             &Config::new(full_join, dominance, diving, debug_trace_file),
         );
-        tx.send(res)
+        let _ = tx.send(res);
     });
     let res = rx
         .recv_timeout(Duration::new(timeout.unwrap_or(u64::MAX), 0))
@@ -41,6 +67,9 @@ pub fn breeding_program_distribute_general_python(
         expansions: res.expansions(),
         pushed_nodes: res.pushed_nodes(),
         children_created_by_branching: res.children_created_by_branching(),
+        crossing_schedule: res
+            .crossing_schedule()
+            .map(|cs| PyCrossingSchedule::new(cs.clone())),
         objective: res.objective(),
     }))
 }
@@ -49,11 +78,11 @@ pub fn breeding_program_distribute_general_python(
 ///
 /// For now, only the objective is computed.
 #[pyo3::pyfunction]
-pub fn breeding_program_distribute_python(xs: DistArray, timeout: Option<u64>) -> PyBaseSolution {
+pub fn breeding_program_distribute_python(xs: Vec<usize>, timeout: Option<u64>) -> PyBaseSolution {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let res = base_min_crossings_distribute_astar::breeding_program_distribute(&xs);
-        tx.send(res)
+        let res = base_min_crossings_distribute_astar::breeding_program_distribute(&xs.into());
+        let _ = tx.send(res);
     });
     let res = rx
         .recv_timeout(Duration::new(timeout.unwrap_or(u64::MAX), 0))
@@ -73,14 +102,15 @@ pub fn breeding_program_distribute_python(xs: DistArray, timeout: Option<u64>) -
 
 #[pyo3::pyfunction]
 pub fn breeding_program_distribute_no_full_join_python(
-    xs: DistArray,
+    xs: Vec<usize>,
     timeout: Option<u64>,
 ) -> PyBaseSolution {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let res =
-            base_min_crossings_distribute_astar::breeding_program_distribute_no_full_join(&xs);
-        tx.send(res)
+        let res = base_min_crossings_distribute_astar::breeding_program_distribute_no_full_join(
+            &xs.into(),
+        );
+        let _ = tx.send(res);
     });
     let res = rx
         .recv_timeout(Duration::new(timeout.unwrap_or(u64::MAX), 0))
@@ -100,13 +130,14 @@ pub fn breeding_program_distribute_no_full_join_python(
 
 #[pyo3::pyfunction]
 pub fn breeding_program_distribute_dominance_python(
-    xs: DistArray,
+    xs: Vec<usize>,
     timeout: Option<u64>,
 ) -> PyBaseSolution {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let res = base_min_crossings_distribute_astar::breeding_program_distribute_dominance(&xs);
-        tx.send(res)
+        let res =
+            base_min_crossings_distribute_astar::breeding_program_distribute_dominance(&xs.into());
+        let _ = tx.send(res);
     });
     let res = rx
         .recv_timeout(Duration::new(timeout.unwrap_or(u64::MAX), 0))
@@ -126,14 +157,14 @@ pub fn breeding_program_distribute_dominance_python(
 
 #[pyo3::pyfunction]
 pub fn breeding_program_distribute_dominance_no_full_join_python(
-    xs: DistArray,
+    xs: Vec<usize>,
     timeout: Option<u64>,
 ) -> PyBaseSolution {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let res =
             base_min_crossings_distribute_astar::breeding_program_distribute_dominance_no_full_join(
-                &xs,
+                &xs.into(),
             );
         tx.send(res)
     });
@@ -155,12 +186,13 @@ pub fn breeding_program_distribute_dominance_no_full_join_python(
 
 #[pyo3::pyfunction]
 pub fn breeding_program_distribute_diving_python(
-    xs: DistArray,
+    xs: Vec<usize>,
     timeout: Option<u64>,
 ) -> PyBaseSolution {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let res = base_min_crossings_distribute_astar::breeding_program_distribute_diving(&xs);
+        let res =
+            base_min_crossings_distribute_astar::breeding_program_distribute_diving(&xs.into());
         tx.send(res)
     });
     let res = rx

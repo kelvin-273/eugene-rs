@@ -3,17 +3,17 @@
 //! Components of the plant breeding program are separated by module.
 //! Typical use is as follows:
 //! ```
-//! use eugene::plants::bit_array::*;
-//! use eugene::solvers::base_min_generations_segment::*;
+//! use eugene_core::plants::bit_array::*;
+//! use eugene_core::solvers::base_min_generations_segment::*;
 //!
-//! use rand::prelude::*;
-//! let mut rng = thread_rng();
+//! use rand::rng;
+//! let mut rng = rng();
 //!
 //! let n_loci = 10;
 //! let n_pop = 6;
 //! let pop_0 = SingleChromGenotype::init_pop_random(&mut rng, n_loci, n_pop);
 //!
-//! let result = breeding_program(n_loci, pop_0);
+//! let result = breeding_program(n_loci, &pop_0);
 //! ```
 #![deny(missing_docs)]
 
@@ -32,7 +32,7 @@ pub mod solvers;
 mod tests {
     use crate::extra::*;
     use crate::solvers::*;
-    use rand::prelude::*;
+    use rand::rng;
     use std::env;
     use std::io;
 
@@ -44,7 +44,7 @@ mod tests {
     fn _main7() -> io::Result<()> {
         let mut lines = io::stdin().lines();
         while let Some(Ok(s)) = lines.next() {
-            println!("string: {}", &s);
+            println!("string: {}", s);
             let (n_loci, pop0) = instance_generators::parse_homozygous(&s);
             dbg!(&n_loci);
             dbg!(&pop0);
@@ -59,7 +59,7 @@ mod tests {
 
     fn _main6() -> io::Result<()> {
         use crate::plants::bit_array::*;
-        let mut rng = thread_rng();
+        let mut rng = rng();
         let n_loci = 18;
         let n_pop = 6;
         for _ in 0..1 {
@@ -80,7 +80,7 @@ mod tests {
         let n_pop = 2;
         let _res = base_min_crossings_astar::breeding_program(
             n_loci,
-            &SingleChromGenotype::init_pop_random(&mut thread_rng(), n_loci, n_pop),
+            &SingleChromGenotype::init_pop_random(&mut rng(), n_loci, n_pop),
         );
         Ok(())
     }
@@ -91,7 +91,7 @@ mod tests {
         let n_pop = 1024;
         let _res = base_min_generations_segment::breeding_program(
             n_loci,
-            &SingleChromGenotype::init_pop_random(&mut thread_rng(), n_loci, n_pop),
+            &SingleChromGenotype::init_pop_random(&mut rng(), n_loci, n_pop),
         );
         Ok(())
     }

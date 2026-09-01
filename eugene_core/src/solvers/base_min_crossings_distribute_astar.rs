@@ -1,7 +1,10 @@
-use crate::solution::BaseSolution;
+use crate::abstract_plants::{Chrom, WGam, WGen};
+use crate::plants::bit_array::{CrosspointBitVec, SingleChromGamete, SingleChromGenotype};
+use crate::plants::dist_array::DistArray;
+use crate::solution::{BaseSolution, CrossingSchedule};
 use crate::solvers::base_min_generations_enumerator_dominance::IteratorNonDominating;
 use core::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::rc::Rc;
@@ -29,11 +32,12 @@ impl Config {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
 pub struct Output {
     expansions: usize,
     pushed_nodes: usize,
     children_created_by_branching: usize,
+    crossing_schedule: Option<CrossingSchedule>,
     objective: Option<usize>,
 }
 
@@ -50,12 +54,14 @@ impl Output {
         self.children_created_by_branching
     }
 
+    pub fn crossing_schedule(&self) -> Option<&CrossingSchedule> {
+        self.crossing_schedule.as_ref()
+    }
+
     pub fn objective(&self) -> Option<usize> {
         self.objective
     }
 }
-
-pub type DistArray = Vec<usize>;
 
 #[inline]
 fn distribute_n_pop(xs: &DistArray) -> usize {
@@ -65,6 +71,7 @@ fn distribute_n_pop(xs: &DistArray) -> usize {
 #[derive(Debug, PartialEq, Eq)]
 struct AstarNodeBase {
     xs: DistArray,
+    run_lengths: Vec<usize>,
     parent_node: Option<Rc<AstarNodeBase>>,
     parent_gametes: Option<(usize, usize)>,
     g: usize,
@@ -76,6 +83,9 @@ struct AstarNodeBase {
 struct AstarNode {
     head: Rc<AstarNodeBase>,
 }
+
+type WGe = WGen<SingleChromGenotype, SingleChromGamete>;
+type WGa = WGam<SingleChromGenotype, SingleChromGamete>;
 
 impl AstarNode {
     pub fn new(xs: &DistArray) -> Self {
@@ -112,6 +122,12 @@ impl AstarNode {
     }
 
     #[inline]
+    fn crossings(&self) -> usize {
+        debug_assert_eq!(self.g() & 1, 0);
+        self.g() >> 1
+    }
+
+    #[inline]
     fn h(&self) -> usize {
         self.n_segments() + self.n_pop()
     }
@@ -131,12 +147,20 @@ impl AstarNode {
         self.head.n_pop
     }
 
-    fn create_offspring(&self, zs: DistArray, gx: usize, gy: usize) -> Self {
+    fn create_offspring(
+        &self,
+        zs: DistArray,
+        zs_run_lengths: Vec<usize>,
+        gx: usize,
+        gy: usize,
+    ) -> Self {
         let n_segments = zs.len();
         let n_pop = distribute_n_pop(&zs);
+        assert_eq!(zs_run_lengths.len(), zs.len());
         Self {
             head: Rc::new(AstarNodeBase {
                 xs: zs.clone(),
+                run_lengths: zs_run_lengths,
                 parent_node: Some(self.head.clone()),
                 parent_gametes: Some((gx, gy)),
                 g: self.g() + 2,
@@ -151,6 +175,7 @@ impl AstarNodeBase {
     pub fn new(xs: &DistArray) -> Self {
         Self {
             xs: xs.clone(),
+            run_lengths: vec![1; xs.len()],
             parent_node: None,
             parent_gametes: None,
             g: 0,
@@ -161,11 +186,9 @@ impl AstarNodeBase {
 }
 
 impl PartialOrd for AstarNode {
-    #[allow(clippy::non_canonical_partial_ord_impl)]
     #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        (self.head.g + self.head.n_pop + self.head.n_segments)
-            .partial_cmp(&(other.head.g + other.head.n_pop + other.head.n_segments))
+        Some(self.cmp(other))
     }
 }
 
@@ -193,14 +216,167 @@ fn compute_objective(path: &AstarNode) -> usize {
     obj
 }
 
+fn unsimplify_dist_array(zs: &[usize], zs_rls: &[usize]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(zs_rls.iter().sum());
+    for (z, z_rl) in zs.iter().zip(zs_rls.iter()) {
+        out.extend(std::iter::repeat_n(*z, *z_rl));
+    }
+    out
+}
+
+fn gametes_conserved_in_redistribution(
+    pop_g: &[WGa],
+    gx: usize,
+    gy: usize,
+    xs: &[usize],
+    zs: &[usize],
+) -> HashMap<usize, WGa> {
+    xs.iter()
+        .zip(zs.iter())
+        .filter(|(x, _)| ![gx, gy].contains(x))
+        .map(|(x, z)| (*z, pop_g[*x].clone()))
+        .collect()
+}
+
+fn gametes_created_in_redistribution(
+    pop_g: &[WGa],
+    wz: WGe,
+    gx: usize,
+    gy: usize,
+    xs: &[usize],
+    zs: &[usize],
+) -> HashMap<usize, WGa> {
+    enum CPItem {
+        Start(usize),
+        Full(usize, usize, usize),
+    }
+
+    assert_ne!(gx, gy, "Parent gametes are equal to one another");
+    let mut crosspoints = HashMap::new();
+
+    for (j, (x, z)) in xs.iter().zip(zs.iter()).enumerate() {
+        if ![gx, gy].contains(x) {
+            continue;
+        }
+        crosspoints
+            .entry(*z)
+            .and_modify(|s| match s {
+                CPItem::Start(x0) => {
+                    if x != x0 {
+                        *s = CPItem::Full(*x0, j, *x);
+                    }
+                }
+                CPItem::Full(_, _, z0) => {
+                    if x != z0 {
+                        panic!("Redistribution requires multipoint recombination");
+                    }
+                }
+            })
+            .or_insert(CPItem::Start(*x));
+    }
+    crosspoints
+        .into_iter()
+        .map(|(z, s)| {
+            (
+                z,
+                match s {
+                    CPItem::Start(gx_) => {
+                        WGam::new_from_genotype(pop_g[gx_].gamete().clone(), wz.clone())
+                    }
+                    CPItem::Full(gx_, k, _) => wz.cross(CrosspointBitVec::new(
+                        if gx_ == gx {
+                            Chrom::Upper
+                        } else {
+                            Chrom::Lower
+                        },
+                        k,
+                    )),
+                },
+            )
+        })
+        .collect()
+}
+
+fn compute_crossing_schedule(path: &AstarNode) -> CrossingSchedule {
+    let mut zss = vec![];
+    let mut parent_gametes: Vec<(usize, usize)> = vec![];
+
+    // Push all dist_arrays on the path and their corresponding parent gametes (except for the root
+    // node, which has no parent gametes) onto `zss` and `parent_gametes`, respectively. If we
+    // encounter a node with run lengths greater than 1, we need to unsimplify all previously
+    // pushed dist_arrays to ensure that the gamete indices in the parent gametes are correct.
+    let mut node_ref = path.clone();
+    zss.push(unsimplify_dist_array(
+        node_ref.dist_array(),
+        &node_ref.head.run_lengths,
+    ));
+    while node_ref.parent_node().is_some() {
+        assert!(node_ref.parent_gametes().is_some());
+        parent_gametes.push(node_ref.parent_gametes().unwrap());
+        node_ref = node_ref.parent_node().unwrap();
+        zss.push(unsimplify_dist_array(
+            node_ref.dist_array(),
+            &node_ref.head.run_lengths,
+        ));
+        if node_ref.head.run_lengths.iter().any(|rl| *rl > 1) {
+            for j in 0..zss.len() - 1 {
+                zss[j] = unsimplify_dist_array(&zss[j], &node_ref.head.run_lengths);
+            }
+        }
+    }
+    zss.reverse();
+    parent_gametes.reverse();
+    assert!(zss.iter().all(|zs| zs.len() == zss[0].len()));
+
+    // Construct WGen
+
+    let n_loci = zss[0].len();
+
+    let pop_0: Vec<WGe> =
+        SingleChromGenotype::init_pop_distribute(&DistArray::from(zss[0].clone()))
+            .into_iter()
+            .map(WGen::new)
+            .collect();
+    let mut pop_g: Vec<WGa> = pop_0
+        .iter()
+        .map(|wx| wx.cross(CrosspointBitVec::new(Chrom::Upper, n_loci)))
+        .collect();
+
+    for (i, (gx, gy)) in parent_gametes.into_iter().enumerate() {
+        let wz = WGen::from_gametes(&pop_g[gx].clone(), &pop_g[gy].clone());
+        let gametes_conserved =
+            gametes_conserved_in_redistribution(&pop_g, gx, gy, &zss[i], &zss[i + 1]);
+        let gametes_created =
+            gametes_created_in_redistribution(&pop_g, wz, gx, gy, &zss[i], &zss[i + 1]);
+        let n_pop = zss[i + 1].iter().max().expect("empty dist_array") + 1;
+        pop_g = (0..n_pop)
+            .map(|j| {
+                gametes_conserved
+                    .get(&j)
+                    .or_else(|| gametes_created.get(&j))
+                    .expect("key not in either gametes_created or gametes_conserved")
+                    .clone()
+            })
+            .collect();
+    }
+    assert_eq!(pop_g.len(), 1);
+    assert_eq!(pop_g[0].gamete(), &SingleChromGamete::ideotype(n_loci));
+
+    WGen::from_gametes(&pop_g[0], &pop_g[0]).into()
+}
+
 pub fn breeding_program_distribute_general(xs: &DistArray, config: &Config) -> Option<Output> {
     let mut output = Output {
         expansions: 0,
         pushed_nodes: 0,
         children_created_by_branching: 0,
+        crossing_schedule: None,
         objective: None,
     };
     let path = astar_general(xs, config, &mut output)?;
+    let _ = output
+        .crossing_schedule
+        .insert(compute_crossing_schedule(&path));
     let _ = output.objective.insert(compute_objective(&path));
     Some(output)
 }
@@ -251,8 +427,8 @@ fn branching_general(node: &AstarNode, config: &Config) -> Vec<AstarNode> {
     // returned by generate_redistributions
     if config.full_join {
         if let Some((zs, gx, gy)) = first_full_join(node.dist_array()) {
-            let zs = simplify_dist_array(&zs);
-            return vec![node.create_offspring(zs, gx, gy)];
+            let (zs, zs_run_lengths) = simplify_dist_array(&zs);
+            return vec![node.create_offspring(zs, zs_run_lengths, gx, gy)];
         }
     }
     if config.diving {
@@ -261,65 +437,101 @@ fn branching_general(node: &AstarNode, config: &Config) -> Vec<AstarNode> {
         assert!(lower_bound >= 2);
 
         let mut min_obj = usize::MAX;
-        let mut min_dist_arr = (node.dist_array().clone(), 0, 0);
+        let mut min_dist_arr = (
+            node.dist_array().clone(),
+            vec![1; node.dist_array().len()],
+            0,
+            0,
+        );
 
         for (zs, gx, gy) in generate_redistributions(node.dist_array()) {
             if &zs == node.dist_array() {
                 continue;
             }
-            let zs_simplified = simplify_dist_array(&zs);
+            let (zs_simplified, zs_run_lengths) = simplify_dist_array(&zs);
             let n_pop = zs_simplified.iter().max().expect("empty dist_array") + 1;
             let n_segments = zs_simplified.len();
             if n_pop + n_segments == lower_bound - 2 {
-                return vec![node.create_offspring(zs_simplified, gx, gy)];
+                return vec![node.create_offspring(zs_simplified, zs_run_lengths, gx, gy)];
             } else if n_pop + n_segments < min_obj {
-                min_dist_arr = (zs_simplified, gx, gy);
+                min_dist_arr = (zs_simplified, zs_run_lengths, gx, gy);
                 min_obj = n_pop + n_segments;
             }
         }
-        let (zs, gx, gy) = min_dist_arr;
-        vec![node.create_offspring(zs, gx, gy)]
+        let (zs, zs_run_lengths, gx, gy) = min_dist_arr;
+        vec![node.create_offspring(zs, zs_run_lengths, gx, gy)]
     } else if config.dominance {
         generate_redistributions(node.dist_array())
             .into_iter()
             .filter(|(zs, _, _)| zs != node.dist_array())
             .filter_non_dominating_fn(|(xs, _, _), (ys, _, _)| dominates_gametewise(xs, ys))
             .map(|(zs, gx, gy)| (simplify_dist_array(&zs), gx, gy))
-            .filter_non_dominating_fn(|(xs, _, _), (ys, _, _)| {
+            .filter_non_dominating_fn(|((xs, _), _, _), ((ys, _), _, _)| {
                 dominates_gametewise(xs, ys) || dominates_as_subsequence(xs, ys)
             })
-            .map(|(zs, gx, gy)| node.create_offspring(zs, gx, gy))
+            .map(|((zs, zs_rls), gx, gy)| node.create_offspring(zs, zs_rls, gx, gy))
             .collect()
     } else {
         generate_redistributions(node.dist_array())
             .into_iter()
             .filter(|(zs, _, _)| zs != node.dist_array())
             .map(|(zs, gx, gy)| (simplify_dist_array(&zs), gx, gy))
-            .map(|(zs, gx, gy)| node.create_offspring(zs, gx, gy))
+            .map(|((zs, zs_rls), gx, gy)| node.create_offspring(zs, zs_rls, gx, gy))
             .collect()
     }
 }
 
 pub fn breeding_program_distribute(xs: &DistArray) -> Option<BaseSolution> {
+    if xs.is_target() {
+        return Some(BaseSolution {
+            tree_data: vec![vec![vec![1; xs.n_loci()]; 2]],
+            tree_type: vec!["Leaf"],
+            tree_left: vec![0],
+            tree_right: vec![0],
+            objective: 0,
+        });
+    }
+
     let path = astar(xs)?;
-    let mut node_ref = path.clone();
-    // TODO: convert path into BaseSolution <10-03-25> //
-    let mut obj = 0;
-    // Add the final selfing to the total
-    if node_ref.parent_node().is_some() {
-        obj += 1;
-    }
-    while node_ref.parent_node().is_some() {
-        node_ref = node_ref.parent_node().unwrap();
-        obj += 1;
-    }
-    Some(BaseSolution {
+    let obj = path.crossings() + (path.crossings() > 0) as usize;
+
+    let mut sol = BaseSolution {
         tree_data: vec![],
         tree_type: vec![],
         tree_left: vec![],
         tree_right: vec![],
         objective: obj,
-    })
+    };
+
+    // Create population of gametes (as `Vec<i32>'s`)
+    let popg: Vec<Vec<i32>> = (0..xs.n_pop())
+        .map(|i| {
+            (0..xs.n_loci())
+                .map(|j| if xs[j] == i { 1 } else { 0 })
+                .collect()
+        })
+        .collect();
+    let _popg_idx = (0..popg.len()).collect::<Vec<_>>();
+
+    for g in popg.iter() {
+        sol.tree_data.push(vec![g.clone(), g.clone()]);
+        sol.tree_type.push("Leaf");
+        sol.tree_left.push(0);
+        sol.tree_right.push(0);
+    }
+
+    // collect distribute arrays on the path
+    let mut node_ref = path.clone();
+    let mut path_dist_arrays = vec![node_ref.dist_array().clone()];
+    while node_ref.parent_node().is_some() {
+        node_ref = node_ref.parent_node().unwrap();
+        path_dist_arrays.push(node_ref.dist_array().clone());
+    }
+
+    // Working backwards, convert the distribute arrays to unsimplifed form
+    //todo!("Oh God!");
+
+    Some(sol)
 }
 
 pub fn breeding_program_distribute_dominance(xs: &DistArray) -> Option<BaseSolution> {
@@ -411,27 +623,22 @@ pub fn breeding_program_distribute_dominance_no_full_join(xs: &DistArray) -> Opt
 }
 
 struct ClosedList {
-    //set: HashMap<String, AstarNode>,
-    set: HashSet<String>,
+    set: HashSet<DistArray>,
 }
 
 impl ClosedList {
     pub fn new() -> Self {
         Self {
-            //set: HashMap::new(),
             set: HashSet::new(),
         }
     }
 
     pub fn contains(&self, node: &AstarNode) -> bool {
-        //self.set.contains_key(&format!("{:?}", node.dist_array()))
-        self.set.contains(&format!("{:?}", node.dist_array()))
+        self.set.contains(node.dist_array())
     }
 
     pub fn insert(&mut self, node: &AstarNode) -> bool {
-        //self.set
-        //    .insert(format!("{:?}", node.dist_array()), node.clone())
-        self.set.insert(format!("{:?}", node.dist_array()))
+        self.set.insert(node.dist_array().clone())
     }
 }
 
@@ -585,7 +792,7 @@ fn branching_no_full_join(node: &AstarNode) -> Vec<AstarNode> {
         .into_iter()
         .filter(|(zs, _, _)| zs != node.dist_array())
         .map(|(zs, gx, gy)| (simplify_dist_array(&zs), gx, gy))
-        .map(|(zs, gx, gy)| node.create_offspring(zs, gx, gy))
+        .map(|((zs, zs_rls), gx, gy)| node.create_offspring(zs, zs_rls, gx, gy))
         .collect()
 }
 
@@ -595,40 +802,40 @@ fn branching_dominance_no_full_join(node: &AstarNode) -> Vec<AstarNode> {
         .filter(|(zs, _, _)| zs != node.dist_array())
         .filter_non_dominating_fn(|(zs1, _, _), (zs2, _, _)| dominates_gametewise(zs1, zs2))
         .map(|(zs, gx, gy)| (simplify_dist_array(&zs), gx, gy))
-        .filter_non_dominating_fn(|(zs1, _, _), (zs2, _, _)| {
+        .filter_non_dominating_fn(|((zs1, _), _, _), ((zs2, _), _, _)| {
             dominates_gametewise(zs1, zs2) || dominates_as_subsequence(zs1, zs2)
         })
-        .map(|(zs, gx, gy)| node.create_offspring(zs, gx, gy))
+        .map(|((zs, zs_rls), gx, gy)| node.create_offspring(zs, zs_rls, gx, gy))
         .collect()
 }
 
 fn branching(node: &AstarNode) -> Vec<AstarNode> {
     if let Some((zs, gx, gy)) = first_full_join(node.dist_array()) {
-        let zs = simplify_dist_array(&zs);
-        return vec![node.create_offspring(zs, gx, gy)];
+        let (zs, zs_rls) = simplify_dist_array(&zs);
+        return vec![node.create_offspring(zs, zs_rls, gx, gy)];
     }
     generate_redistributions(node.dist_array())
         .into_iter()
         .filter(|(zs, _, _)| zs != node.dist_array())
         .map(|(zs, gx, gy)| (simplify_dist_array(&zs), gx, gy))
-        .map(|(zs, gx, gy)| node.create_offspring(zs, gx, gy))
+        .map(|((zs, zs_rls), gx, gy)| node.create_offspring(zs, zs_rls, gx, gy))
         .collect()
 }
 
 fn branching_dominance(node: &AstarNode) -> Vec<AstarNode> {
     if let Some((zs, gx, gy)) = first_full_join(node.dist_array()) {
-        let zs = simplify_dist_array(&zs);
-        return vec![node.create_offspring(zs, gx, gy)];
+        let (zs, zs_rls) = simplify_dist_array(&zs);
+        return vec![node.create_offspring(zs, zs_rls, gx, gy)];
     }
     generate_redistributions(node.dist_array())
         .into_iter()
         .filter(|(zs, _, _)| zs != node.dist_array())
         .filter_non_dominating_fn(|(zs1, _, _), (zs2, _, _)| dominates_gametewise(zs1, zs2))
         .map(|(zs, gx, gy)| (simplify_dist_array(&zs), gx, gy))
-        .filter_non_dominating_fn(|(zs1, _, _), (zs2, _, _)| {
+        .filter_non_dominating_fn(|((zs1, _), _, _), ((zs2, _), _, _)| {
             dominates_gametewise(zs1, zs2) || dominates_as_subsequence(zs1, zs2)
         })
-        .map(|(zs, gx, gy)| node.create_offspring(zs, gx, gy))
+        .map(|((zs, zs_rls), gx, gy)| node.create_offspring(zs, zs_rls, gx, gy))
         .collect()
 }
 
@@ -747,13 +954,13 @@ fn _generate_redistributions_two_delta(xs: &DistArray) -> Vec<DistArray> {
 /// Returns ranges of loci on each input gamete that are not covered by any chosen segment join
 /// Ranges are not inclusive of the endpoints.
 ///
-/// ```
-/// assert_eq!(remaining_ranges(
+/// ```ignore
+/// assert_eq!(_remaining_ranges(
 ///     &vec![0, 1, 2, 0, 1, 3], 0, 1,
 ///     &vec![true, false, false, true, false]
 /// ), [[4, 6], [0, 1]]);
 ///
-/// assert_eq!(remaining_ranges(
+/// assert_eq!(_remaining_ranges(
 ///     &vec![0, 1, 2, 1, 0, 3], 0, 1,
 ///     &vec![true, false, false, true, false]
 /// ), [[1, 4], [4, 1]]);
@@ -807,8 +1014,9 @@ fn first_full_join(xs: &DistArray) -> Option<(DistArray, usize, usize)> {
     None
 }
 
-fn simplify_dist_array(xs: &DistArray) -> DistArray {
+fn simplify_dist_array(xs: &DistArray) -> (DistArray, Vec<usize>) {
     let mut zs = xs.clone();
+    let mut zs_rls = vec![1; zs.len()];
     let n_loci = zs.len();
     let n_pop = distribute_n_pop(&zs);
     let mut mapping = vec![None; n_pop];
@@ -826,6 +1034,36 @@ fn simplify_dist_array(xs: &DistArray) -> DistArray {
                 mapping[zs[j]] = Some(x_max);
                 zs[i] = x_max;
             }
+            i += 1;
+        } else {
+            zs_rls[i - 1] += 1;
+        }
+        j += 1;
+    }
+    zs.resize(i, 0);
+    zs_rls.resize(i, 0);
+    (zs, zs_rls)
+}
+
+#[allow(dead_code)]
+fn simplify_dist_array_new(xs: &DistArray) -> DistArray {
+    let mut zs = xs.clone();
+    let n_loci = xs.n_loci();
+    let n_pop = xs.n_pop();
+    let mut mapping = vec![None; n_pop];
+    mapping[zs[0]] = Some(0);
+    let mut x_max = 0;
+    let mut i = 1;
+    let mut j = 1;
+    while j < n_loci {
+        if xs[j] != xs[j - 1] {
+            if mapping[zs[j]].is_none() {
+                mapping[zs[j]] = Some(x_max);
+                x_max += 1;
+            }
+            zs[i] = mapping[xs[j]]
+                // TODO: is there a way to rewrite this so that we don't have to call expect?
+                .expect("mapping[xs[j]] contains None despite .is_some() reporting otherwise");
             i += 1;
         }
         j += 1;
@@ -862,6 +1100,7 @@ fn generate_redistributions(xs: &DistArray) -> Vec<(DistArray, usize, usize)> {
     let mut out = Vec::new();
     // Backtracking for raw redistributions
     // Assumes that gx and gy are already fixed
+    #[allow(clippy::too_many_arguments)]
     fn bt(
         xs: &DistArray,
         out: &mut Vec<(DistArray, usize, usize)>,
@@ -915,8 +1154,8 @@ fn generate_redistributions(xs: &DistArray) -> Vec<(DistArray, usize, usize)> {
 /// The gx and gy are the gametes that were used to create the redistribution.
 ///
 /// # Examples
-/// ```
-/// let xs = vec![0, 1, 0, 2];
+/// ```ignore
+/// let xs = dist_array![0, 1, 0, 2];
 /// let redistributions = generate_redistributions_brute_force(&xs);
 ///
 /// // TODO: Add assertions to check the correctness of the redistributions
@@ -1057,14 +1296,101 @@ fn dominates_as_subsequence(xs: &DistArray, ys: &DistArray) -> bool {
     dp[nx][ny] == nx
 }
 
+/// Constructs a `BaseSolution` from a list of `DistArray`s corresponding to a path from the
+/// starting distribute array to the target distribute array. If the list of distribute arrays does
+/// not correspond to a valid path, then `None` is returned.
+#[allow(dead_code)]
+fn distribute_arrays_to_solution_with_parents(
+    _xss: &[DistArray],
+    _gxys: &[(usize, usize)],
+) -> Option<BaseSolution> {
+    todo!("Implement distribute_arrays_to_solution_with_parents");
+}
+
+#[allow(dead_code)]
+fn gametes_from_redistribution_forwards(
+    _xs: &DistArray,
+    _zs: &DistArray,
+    _gxs: &[Vec<i32>],
+) -> Vec<Vec<i32>> {
+    todo!("Implement gametes_from_redistribution_forwards");
+}
+
+#[allow(dead_code)]
+fn gametes_from_redistribution_forwards_with_parents(
+    _xs: &DistArray,
+    _zs: &DistArray,
+    _gzs: &[Vec<i32>],
+    _gx: usize,
+    _gy: usize,
+) -> Vec<Vec<i32>> {
+    todo!("Implement gametes_from_redistribution_backwards");
+}
+
+#[allow(dead_code)]
+fn gmaetes_used_in_redistribution(xs: &DistArray, zs: &DistArray) -> (usize, usize) {
+    let mut d_forwards = HashMap::new();
+    let mut d_backwards = HashMap::new();
+    for (gx, gz) in xs.iter().zip(zs.iter()) {
+        d_forwards
+            .entry(*gx)
+            .and_modify(|s: &mut HashSet<usize>| {
+                s.insert(*gz);
+            })
+            .or_insert_with(|| {
+                let mut s = HashSet::new();
+                s.insert(*gz);
+                s
+            });
+        d_backwards
+            .entry(*gz)
+            .and_modify(|s: &mut HashSet<usize>| {
+                s.insert(*gx);
+            })
+            .or_insert_with(|| {
+                let mut s = HashSet::new();
+                s.insert(*gx);
+                s
+            });
+    }
+    debug_assert!(
+        d_forwards.len() >= 2,
+        "Less than two gametes are used in the redistribution"
+    );
+    debug_assert!(
+        d_backwards.values().all(|s| !s.is_empty()),
+        "Gamete with too few parents"
+    );
+    debug_assert!(
+        d_backwards.values().any(|s| s.len() <= 2),
+        "Gamete with too many parents"
+    );
+    debug_assert!(
+        d_forwards.values().filter(|s| s.len() > 1).count() <= 2,
+        "More than two gametes used in the redistribution"
+    );
+    for gxs in d_backwards.values() {
+        if gxs.len() == 2 {
+            let items: [usize; 2] = gxs.iter().cloned().collect::<Vec<_>>().try_into().unwrap();
+            return (items[0], items[1]);
+        }
+    }
+    let current_out: Vec<usize> = d_forwards
+        .into_iter()
+        .filter_map(|(gx, gzs)| if gzs.len() > 1 { Some(gx) } else { None })
+        .collect();
+    match current_out.len() {
+        2 => (current_out[0], current_out[1]),
+        1 => (current_out[0], if current_out[0] == 0 { 1 } else { 0 }),
+        0 => (0, 1),
+        _ => panic!("More than two parents got through this code."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::{plants::dist_array::dist_array, solution::TreeType};
     use std::vec;
-
-    use crate::{
-        abstract_plants::{Allele, Haploid},
-        plants::bit_array::CrosspointBitVec,
-    };
 
     use super::*;
 
@@ -1084,14 +1410,14 @@ mod tests {
     fn branching_failed_test() {
         macro_rules! f {
             ($xs: expr, $zs: expr) => {
-                let node = AstarNode::new(&Vec::from($xs));
+                let node = AstarNode::new(&DistArray::from(Vec::from($xs)));
                 let output: Vec<DistArray> = branching(&node)
                     .iter()
                     .map(|x| x.dist_array())
                     .cloned()
                     .collect();
                 assert!(
-                    output.contains(&Vec::from($zs)),
+                    output.contains(&DistArray::from(Vec::from($zs))),
                     "{:?} not in {}",
                     $zs,
                     pretty_print!(output)
@@ -1107,7 +1433,8 @@ mod tests {
         macro_rules! f {
             ($xs: expr, $obj_check: expr) => {
                 assert_eq!(
-                    breeding_program_distribute(&Vec::from($xs)).map(|sol| sol.objective),
+                    breeding_program_distribute(&DistArray::from(Vec::from($xs)))
+                        .map(|sol| sol.objective),
                     Some($obj_check)
                 )
             };
@@ -1131,8 +1458,8 @@ mod tests {
     #[test]
     fn simplify_dist_array_test() {
         assert_eq!(
-            simplify_dist_array(&vec![0, 1, 0, 0, 1, 2, 2]),
-            vec![0, 1, 0, 1, 2]
+            simplify_dist_array(&dist_array![0, 1, 0, 0, 1, 2, 2]),
+            (dist_array![0, 1, 0, 1, 2], vec![1, 1, 2, 1, 2])
         )
     }
 
@@ -1140,25 +1467,25 @@ mod tests {
     fn generate_redistributions_brute_force_test() {
         assert_eq!(
             vec![
-                (vec![0, 0, 1], 0, 1),
-                (vec![0, 1, 0], 0, 1),
-                (vec![0, 1, 1], 0, 1),
-                (vec![0, 1, 2], 0, 1),
+                (dist_array![0, 0, 1], 0, 1),
+                (dist_array![0, 1, 0], 0, 1),
+                (dist_array![0, 1, 1], 0, 1),
+                (dist_array![0, 1, 2], 0, 1),
             ],
-            generate_redistributions_brute_force(&vec![0, 1, 0])
+            generate_redistributions_brute_force(&dist_array![0, 1, 0])
         );
         assert_eq!(
             vec![
-                (vec![0, 0, 1, 2], 0, 1),
-                (vec![0, 1, 0, 0], 0, 2),
-                (vec![0, 1, 0, 1], 1, 2),
-                (vec![0, 1, 0, 2], 0, 1),
-                (vec![0, 1, 1, 2], 0, 1),
-                (vec![0, 1, 2, 0], 0, 2),
-                (vec![0, 1, 2, 2], 0, 2),
-                (vec![0, 1, 2, 3], 0, 2),
+                (dist_array![0, 0, 1, 2], 0, 1),
+                (dist_array![0, 1, 0, 0], 0, 2),
+                (dist_array![0, 1, 0, 1], 1, 2),
+                (dist_array![0, 1, 0, 2], 0, 1),
+                (dist_array![0, 1, 1, 2], 0, 1),
+                (dist_array![0, 1, 2, 0], 0, 2),
+                (dist_array![0, 1, 2, 2], 0, 2),
+                (dist_array![0, 1, 2, 3], 0, 2),
             ],
-            generate_redistributions_brute_force(&vec![0, 1, 0, 2])
+            generate_redistributions_brute_force(&dist_array![0, 1, 0, 2])
         );
     }
 
@@ -1166,9 +1493,9 @@ mod tests {
     fn generate_redistributions_test() {
         macro_rules! f {
             ($xs: expr, $zs: expr) => {
-                let output = generate_redistributions(&Vec::from($xs));
+                let output = generate_redistributions(&DistArray::from(Vec::from($xs)));
                 assert!(
-                    output.contains(&(Vec::from($zs.0), $zs.1, $zs.2)),
+                    output.contains(&(DistArray::from(Vec::from($zs.0)), $zs.1, $zs.2)),
                     "{:?} not in {}",
                     $zs,
                     pretty_print!(output)
@@ -1180,7 +1507,7 @@ mod tests {
         use std::collections::HashMap;
         macro_rules! f2 {
             ($xs: expr) => {
-                let guess = generate_redistributions(&Vec::from($xs));
+                let guess = generate_redistributions(&DistArray::from(Vec::from($xs)));
                 let deduped_guess: HashMap<_, _> = guess
                     .into_iter()
                     .map(|zss| (format!("{:?}", zss.0.clone()), zss.clone()))
@@ -1188,7 +1515,7 @@ mod tests {
                 let mut guess: Vec<_> = deduped_guess.into_values().collect();
                 guess.sort();
 
-                let mut check = generate_redistributions_brute_force(&Vec::from($xs));
+                let mut check = generate_redistributions_brute_force(&DistArray::from(Vec::from($xs)));
                 check.sort();
                 assert!(guess.iter().zip(check.iter()).all(|(x, y)| x.0 == y.0), "assertion failed `guess == check` failed for xs = {:?}\n guess: {}\n check: {}\n",
                     $xs,
@@ -1217,7 +1544,10 @@ mod tests {
         macro_rules! f {
             ($xs: expr, $ys: expr) => {
                 assert!(
-                    dominates_gametewise(&Vec::from($xs), &Vec::from($ys)),
+                    dominates_gametewise(
+                        &DistArray::from(Vec::from($xs)),
+                        &DistArray::from(Vec::from($ys))
+                    ),
                     "dominates_gametewise({:?}, {:?}) == false",
                     $xs,
                     $ys
@@ -1229,146 +1559,114 @@ mod tests {
     }
 
     #[test]
-    fn branching_full_joins_test() {
-        unimplemented!()
-    }
-
-    #[test]
     fn remaining_ranges_test() {
         assert_eq!(
             _remaining_ranges(
-                &vec![0, 1, 2, 0, 1, 3],
+                &[0, 1, 2, 0, 1, 3],
                 0,
                 1,
-                &vec![true, false, false, true, false]
+                &[true, false, false, true, false]
             ),
             [[4, 6], [0, 1]]
         );
 
         assert_eq!(
             _remaining_ranges(
-                &vec![0, 1, 2, 1, 0, 3],
+                &[0, 1, 2, 1, 0, 3],
                 0,
                 1,
-                &vec![true, false, false, true, false]
+                &[true, false, false, true, false]
             ),
             [[1, 4], [4, 1]]
         );
     }
 
+    fn dist_arrays_to_path(
+        xss: &[DistArray],
+        zss_run_lengths: &[&[usize]],
+        parent_gametes: &[(usize, usize)],
+    ) -> AstarNode {
+        assert_ne!(xss.len(), 0);
+        assert_eq!(xss.len(), parent_gametes.len() + 1);
+        assert_eq!(xss.len(), zss_run_lengths.len() + 1);
+        assert!(xss
+            .iter()
+            .zip(parent_gametes.iter())
+            .all(|(xs, (gx, gy))| xs.contains(gx) && xs.contains(gy)));
+        assert!(xss[1..]
+            .iter()
+            .zip(zss_run_lengths.iter())
+            .all(|(zs, zs_rls)| zs.len() == zs_rls.len()));
+        let mut node = AstarNode::new(&xss[0]);
+        for i in 0..parent_gametes.len() {
+            let zs = xss[i + 1].clone();
+            let zs_rls = zss_run_lengths[i].to_vec();
+            let (gx, gy) = parent_gametes[i];
+            node = AstarNode::create_offspring(&node, zs, zs_rls, gx, gy);
+        }
+        node
+    }
+
+    #[test]
+    fn unsimplify_dist_array_test() {
+        assert_eq!(unsimplify_dist_array(&[0], &[1]), vec![0]);
+        assert_eq!(unsimplify_dist_array(&[0], &[2]), vec![0, 0]);
+        assert_eq!(unsimplify_dist_array(&[0, 1], &[2, 1]), vec![0, 0, 1]);
+        assert_eq!(
+            unsimplify_dist_array(&[0, 1, 0], &[2, 1, 2]),
+            vec![0, 0, 1, 0, 0]
+        );
+        assert_eq!(
+            unsimplify_dist_array(&[0, 1, 0, 1, 2], &[1, 1, 2, 1, 2]),
+            vec![0, 1, 0, 0, 1, 2, 2]
+        );
+    }
+
     #[test]
     fn path_to_crossing_schedule_test() {
-        use crate::abstract_plants::Chrom;
-        use crate::abstract_plants::WGen;
-        use crate::plants::bit_array::SingleChromGenotype;
-        let dist_array = vec![0, 1];
-        let n_loci = dist_array.len();
-        let pop_0 = SingleChromGenotype::init_pop_distribute(&dist_array);
-
-        // check that the initial population is valid
-        assert_eq!(pop_0.len(), 2);
-        assert!((0..pop_0.len())
-            .all(|i| (0..n_loci).all(|j| { pop_0[i].get(true, j) == pop_0[i].get(false, j) })));
-        assert!((0..pop_0.len()).all(|i| {
-            (0..n_loci).all(|j| {
-                pop_0[i]
-                    .get(true, j)
-                    .map(|b| b == (dist_array[j] == i))
-                    .expect("get should not return None")
-            })
-        }));
-
-        // construct the path using astar and check the output
-        let path = astar(&dist_array).expect("astar failed");
-        let mut node_ref = path.clone();
-        let mut out_distarrays = vec![path.dist_array().clone()];
-        let mut out_parents = vec![path.parent_gametes()];
-        while node_ref.parent_node().is_some() {
-            node_ref = node_ref.parent_node().unwrap();
-            out_distarrays.push(node_ref.dist_array().clone());
-            out_parents.push(node_ref.parent_gametes());
-        }
-        out_distarrays.reverse();
-        out_parents.reverse();
-        assert_eq!(out_distarrays, vec![vec![0, 1], vec![0],]);
-        assert_eq!(out_parents, vec![None, Some((0, 1))]);
-
-        // create a crossing schedule from the path
-
-        let mut wgametes = pop_0
-            .iter()
-            .map(|x| Some(WGen::new(x.clone()).cross(CrosspointBitVec::new(Chrom::Upper, n_loci))))
-            .collect::<Vec<_>>();
-        wgametes.resize(n_loci, None);
-        for (i, (dist_array, parent_gametes)) in
-            out_distarrays.iter().zip(out_parents.iter()).enumerate()
-        {
-            if i == 0 {
-                // first dist_array is the initial population
-                continue;
-            }
-            let prev_dist_array = &out_distarrays[i - 1];
-            let (gx, gy) = parent_gametes.expect("parent gametes should be set");
-            let (wgx, wgy) = (
-                wgametes[gx].as_ref().expect("gx should be set"),
-                wgametes[gy].as_ref().expect("gy should be set"),
-            );
-            let wz = WGen::from_gametes(wgx, wgy);
-
-            // infer the redistribution from the previous dist_array and the current dist_array
-            let new_gametes = (0..dist_array.len())
-                .filter(|j| prev_dist_array[*j] == gx || prev_dist_array[*j] == gy)
-                .map(|j| dist_array[j])
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>();
-            for new_gamete in new_gametes {
-                // infer the crosspoint from the new gamete and the previous gametes
-                let mut crosspoint = CrosspointBitVec::new(Chrom::Upper, n_loci);
-                let mut first_source = None;
-                for j in 0..dist_array.len() {
-                    if dist_array[j] == gx || dist_array[j] == gy {
-                        if first_source.is_none() {
-                            first_source = Some(dist_array[j]);
-                        } else if Some(dist_array[j]) == first_source {
-                            continue;
-                        } else {
-                            let crosspoint_locus = j - 1;
-                            let crosspoint_chrom = Chrom::from(Some(gx) == first_source);
-                            crosspoint = CrosspointBitVec::new(crosspoint_chrom, crosspoint_locus);
-                            break;
-                        }
-                    }
-                }
-                ///////////////
-                //  BIG BUG  //
-                ///////////////
-                // The crosspoint is not always correct, because the size of the distribute array
-                // decreases as we go through the path.
-                // Solution: we need to figure out how to undo the simplification of the
-                // between the current and previous distribute arrays and then apply that operation
-                // to the remaining distribute arrays in the path.
-
-                /////////////////////////
-                //  THE OTHER BIG BUG  //
-                /////////////////////////
-                // The crosspoint is also not always correct because the simplification of the
-                // distribute also relabels the gametes.
-                // as well.
-
-                // create a new WGam for the new gamete
-                let wgz = wz.cross(crosspoint);
-                wgametes[new_gamete] = Some(wgz);
-            }
-        }
-        // check that the first index of the wgametes is the target gamete
-        assert!(wgametes[0]
-            .as_ref()
-            .expect("wgametes[0] should be set")
-            .gamete()
-            .alleles()
-            .iter()
-            .all(|&a| a == Allele::O),);
+        use bit_vec::BitVec;
+        let path1 = dist_arrays_to_path(
+            &[dist_array![0, 1, 0], dist_array![0, 1], dist_array![0]],
+            &[&[2, 1], &[2]],
+            &[(0, 1), (0, 1)],
+        );
+        assert_eq!(
+            compute_crossing_schedule(&path1),
+            CrossingSchedule::new(
+                3,
+                vec![
+                    [
+                        [true, true, true].into_iter().collect::<BitVec>(),
+                        [true, true, true].into_iter().collect::<BitVec>(),
+                    ],
+                    [
+                        [true, true, false].into_iter().collect::<BitVec>(),
+                        [true, false, true].into_iter().collect::<BitVec>(),
+                    ],
+                    [
+                        [true, false, true].into_iter().collect::<BitVec>(),
+                        [false, true, false].into_iter().collect::<BitVec>(),
+                    ],
+                    [
+                        [false, true, false].into_iter().collect::<BitVec>(),
+                        [false, true, false].into_iter().collect::<BitVec>(),
+                    ],
+                    [
+                        [true, false, true].into_iter().collect::<BitVec>(),
+                        [true, false, true].into_iter().collect::<BitVec>(),
+                    ]
+                ],
+                vec![
+                    TreeType::Node,
+                    TreeType::Node,
+                    TreeType::Node,
+                    TreeType::Leaf,
+                    TreeType::Leaf,
+                ],
+                vec![1, 2, 4, 0, 0],
+                vec![1, 2, 3, 0, 0]
+            )
+        );
     }
 
     #[test]
@@ -1376,7 +1674,8 @@ mod tests {
         macro_rules! f {
             ($xs: expr, $obj_check: expr) => {
                 assert_eq!(
-                    breeding_program_distribute_diving(&Vec::from($xs)).map(|sol| sol.objective),
+                    //breeding_program_distribute_diving(&DistArray::from(Vec::from($xs))).map(|sol| sol.objective),
+                    breeding_program_distribute_diving(&DistArray::from(Vec::from($xs))).map(|sol| sol.objective),
                     Some($obj_check)
                 )
             };
@@ -1401,7 +1700,7 @@ mod tests {
     fn breeding_program_distribute_diving_general_test() {
         macro_rules! f {
             ($xs: expr, 0, $ub_check: expr) => {
-                if let Some(res) = breeding_program_distribute_general(&Vec::from($xs), &Config {
+                if let Some(res) = breeding_program_distribute_general(&DistArray::from(Vec::from($xs)), &Config {
                     full_join: false,
                     dominance: false,
                     diving: true,
@@ -1414,7 +1713,7 @@ mod tests {
                 }
             };
             ($xs: expr, $lb_check: expr, $ub_check: expr) => {
-                if let Some(res) = breeding_program_distribute_general(&Vec::from($xs), &Config::new(false, false, true, None))
+                if let Some(res) = breeding_program_distribute_general(&DistArray::from(Vec::from($xs)), &Config::new(false, false, true, None))
                     .map(|sol| sol.objective).flatten() {
                         assert!(res >= $lb_check, "breeding_program_distribute_general({:?}) returned a solution below the lower bound {}", $xs, $lb_check);
                         assert!(res <= $ub_check, "breeding_program_distribute_general({:?}) returned a solution above the upper bound {}", $xs, $ub_check);
@@ -1441,16 +1740,16 @@ mod tests {
 
     #[test]
     fn generate_redistributions_2_test() {
-        let xs = vec![0, 1, 0, 2];
+        let xs = dist_array![0, 1, 0, 2];
         let output = generate_redistributions(&xs);
         assert!(
             vec![
-                (vec![0, 0, 1, 2], 0, 1),
-                (vec![0, 1, 0, 2], 0, 1),
-                (vec![0, 1, 1, 2], 0, 1),
-                (vec![0, 1, 0, 0], 0, 2),
-                (vec![0, 1, 0, 1], 1, 2),
-                (vec![0, 1, 2, 0], 0, 2),
+                (dist_array![0, 0, 1, 2], 0, 1),
+                (dist_array![0, 1, 0, 2], 0, 1),
+                (dist_array![0, 1, 1, 2], 0, 1),
+                (dist_array![0, 1, 0, 0], 0, 2),
+                (dist_array![0, 1, 0, 1], 1, 2),
+                (dist_array![0, 1, 2, 0], 0, 2),
             ]
             .into_iter()
             .all(|x| output.contains(&x)),

@@ -1,5 +1,6 @@
 use crate::abstract_plants::{Crosspoint, Dominance, WGam, WGen};
 use crate::plants::bit_array::*;
+use crate::plants::dist_array::DistArray;
 use crate::solution::{BaseSolution, Objective};
 use std::collections::HashSet;
 
@@ -95,6 +96,12 @@ pub fn min_generations_dominator(n_loci: usize, pop_0: &[SingleChromGenotype]) -
             filter_non_dominating_fn(v, |wgx, wgy| DomGamete::dom(wgx.gamete(), wgy.gamete()));
     }
     gen + 1
+}
+
+pub fn breeding_program_distribute(xs: &DistArray) -> Option<BaseSolution> {
+    let n_loci = xs.n_loci();
+    let pop_0 = SingleChromGenotype::init_pop_distribute(xs);
+    breeding_program(n_loci, &pop_0)
 }
 
 pub fn filter_non_dominating<T, D>(s: impl IntoIterator<Item = T>) -> Vec<T>
@@ -266,7 +273,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::prelude::*;
+    use rand::{random, random_range};
 
     #[test]
     fn filter_non_dominating_test() {
@@ -279,7 +286,7 @@ mod tests {
         }
 
         for _ in 0..100 {
-            let n: usize = random::<usize>() % 100 + 1;
+            let n: usize = random_range(1..=100);
             let v: Vec<MyInt> = (0..n).map(|_| MyInt(random())).collect();
             let res = filter_non_dominating::<MyInt, MyInt>(v.clone());
             assert_eq!(res.len(), 1);
@@ -367,10 +374,10 @@ mod tests {
         );
 
         for _ in 0..100 {
-            let n: usize = random::<usize>() % 100 + 1;
+            let n: usize = random_range(1..=100);
             let v: Vec<Pair> = (0..n).map(|_| Pair::random()).collect();
             let res = filter_non_dominating::<Pair, Pair>(v);
-            assert!(res.len() > 0);
+            assert!(!res.is_empty());
             for i in 0..res.len() {
                 for j in 0..i {
                     let x = &res[i];
@@ -425,10 +432,10 @@ mod tests {
 
     #[test]
     fn enumerator_dominance_test() {
-        use rand::prelude::*;
+        use rand::rng;
         let n_loci = 10;
         let n_pop = 5;
-        let mut rng = thread_rng();
+        let mut rng = rng();
         for _ in 0..10 {
             let pop_0 = SingleChromGenotype::init_pop_random(&mut rng, n_loci, n_pop);
             let sol1 = breeding_program(n_loci, &pop_0);

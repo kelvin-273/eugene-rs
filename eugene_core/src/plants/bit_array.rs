@@ -1,10 +1,12 @@
 use crate::abstract_plants::*;
+use crate::extra::resources::RecRate;
 use crate::extra::visualisation;
+use crate::plants::dist_array::DistArray;
 use crate::solution::{BaseSolution, Objective};
-use crate::solvers::base_min_crossings_distribute_astar::DistArray;
 use bit_vec::BitVec;
 use rand::prelude::*;
 use std::collections::{HashMap, VecDeque};
+use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, PartialOrd, Ord, Eq, Hash)]
 pub struct SingleChromGamete {
@@ -101,8 +103,8 @@ impl SingleChromGenotype {
     {
         Self {
             n_loci,
-            chrom1: BitVec::from_fn(n_loci, |_| rng.gen()),
-            chrom2: BitVec::from_fn(n_loci, |_| rng.gen()),
+            chrom1: BitVec::from_fn(n_loci, |_| rng.random()),
+            chrom2: BitVec::from_fn(n_loci, |_| rng.random()),
         }
     }
 
@@ -125,13 +127,8 @@ impl SingleChromGenotype {
 
     /// Initializes a population of single-chromosome genotypes based on a distribute array.
     pub fn init_pop_distribute(dist_array: &DistArray) -> Vec<SingleChromGenotype> {
-        let n_loci = dist_array.len();
-        let n_pop = dist_array
-            .iter()
-            .cloned()
-            .max()
-            .map(|x_max| x_max + 1)
-            .unwrap_or(0);
+        let n_loci = dist_array.n_loci();
+        let n_pop = dist_array.n_pop();
         (0..n_pop)
             .map(|gx| {
                 (0..n_loci)
@@ -224,24 +221,29 @@ impl Feasible<usize> for SingleChromGenotype {
     }
 }
 
+impl From<SingleChromGenotype> for [BitVec; 2] {
+    fn from(x: SingleChromGenotype) -> Self {
+        [x.chrom1, x.chrom2]
+    }
+}
+
+impl From<SingleChromGamete> for BitVec {
+    fn from(gx: SingleChromGamete) -> Self {
+        gx.gamete
+    }
+}
+
 impl SingleChromGamete {
-    pub fn bool_array(v: &[bool]) -> Self {
+    pub fn new(v: &[bool]) -> Self {
         Self {
             n_loci: v.len(),
             gamete: BitVec::from_iter(v.iter().copied()),
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s1: &str) -> Self {
-        let f = |c: char| match c {
-            '0' => false,
-            '1' => true,
-            _ => panic!("invalid character"),
-        };
-        Self {
-            n_loci: s1.len(),
-            gamete: BitVec::from_iter(s1.chars().map(f)),
-        }
+        <Self as FromStr>::from_str(s1).expect("invalid bit string")
     }
 
     pub fn ideotype(n_loci: usize) -> Self {
@@ -249,6 +251,23 @@ impl SingleChromGamete {
             n_loci,
             gamete: BitVec::from_elem(n_loci, true),
         }
+    }
+}
+
+impl FromStr for SingleChromGamete {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let f = |c: char| match c {
+            '0' => Ok(false),
+            '1' => Ok(true),
+            _ => Err("invalid character"),
+        };
+        let gamete = s.chars().map(f).collect::<Result<BitVec, &'static str>>()?;
+        Ok(Self {
+            n_loci: s.len(),
+            gamete,
+        })
     }
 }
 
@@ -263,34 +282,110 @@ impl Dominance<SingleChromGamete> for DomGamete {
     }
 }
 
-#[derive(Debug, Clone)]
+/// A crosspoint for single-chromosome genotypes represented as a pair of bit vectors.
+///
+/// The crosspoint consists of a starting chromosome (upper or lower) and a head index indicating
+/// where the crossover occurs.
+///
+/// For example, a crosspoint with `start = Chrom::Upper` and `head = 3` means that the first
+/// three loci are taken from the upper chromosome, and the remaining loci are taken from the
+/// lower chromosome.
+///
+/// # Examples
+/// ```
+/// use rand::rng;
+/// use eugene_core::plants::bit_array::CrosspointBitVec;
+/// let mut rng = rng();
+/// let n_loci = 10;
+/// let crosspoint = CrosspointBitVec::random_crosspoint_uniform(&mut rng, &n_loci);
+/// println!("Random crosspoint: {:?}", crosspoint);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CrosspointBitVec {
     start: Chrom,
     head: usize,
 }
 
 impl CrosspointBitVec {
+    /// Creates a new crosspoint with the specified starting chromosome and head index.
+    ///
+    /// # Arguments
+    /// * `start` - The starting chromosome (upper or lower).
+    /// * `head` - The head index where the crossover occurs.
+    ///
+    /// # Returns
+    /// A new `CrosspointBitVec` instance.
     pub fn new(start: Chrom, head: usize) -> Self {
         Self { start, head }
     }
 
+    /// Generates a crosspoint with a uniform randomly starting chromosome and head.
+    /// The head is chosen uniformly from the range `[0, n_loci)`.
+    ///
+    /// # Arguments
+    /// * `rng` - A mutable reference to a random number generator.
+    /// * `n_loci` - The number of loci.
+    ///
+    /// # Returns
+    /// A new `CrosspointBitVec` instance with random start and head.
+    ///
+    /// # Examples
+    /// ```
+    /// use rand::rng;
+    /// use eugene_core::plants::bit_array::CrosspointBitVec;
+    /// let mut rng = rng();
+    /// let n_loci = 10;
+    /// let crosspoint = CrosspointBitVec::random_crosspoint_uniform(&mut rng, &n_loci);
+    /// println!("Random crosspoint: {:?}", crosspoint);
+    /// ```
+    ///
+    /// # Panics
+    /// Panics if `n_loci` is zero.
+    ///
+    /// # See Also
+    /// * `CrosspointBitVec::random_crosspoint` - Generates a crosspoint with recombination rates.
     pub fn random_crosspoint_uniform(rng: &mut impl Rng, n_loci: &usize) -> Self {
         Self {
-            start: rng.gen::<bool>().into(),
-            head: rng.gen_range(0..*n_loci),
+            start: rng.random::<bool>().into(),
+            head: rng.random_range(0..*n_loci),
         }
     }
 
     /// Generates a crosspoint with a uniform randomly starting chromosome and a head that is
     /// chosen with respect to a vector of recombination rates. The recombination rates are
     /// marginalised so that the crosspoints are single-point recombinations.
-    pub fn random_crosspoint(rng: &mut impl Rng, n_loci: &usize, recomb_rates: &[f64]) -> Self {
-        let start = rng.gen::<bool>().into();
-        if *n_loci <= 1 {
+    ///
+    /// # Arguments
+    /// * `rng` - A mutable reference to a random number generator.
+    /// * `n_loci` - The number of loci.
+    /// * `recomb_rates` - A slice of recombination rates between loci.
+    ///
+    /// # Returns
+    /// A new `CrosspointBitVec` instance with random start and head.
+    ///
+    /// # Examples
+    /// ```
+    /// use rand::rng;
+    /// use eugene_core::extra::resources::RecRate;
+    /// use eugene_core::plants::bit_array::CrosspointBitVec;
+    /// let mut rng = rng();
+    /// let n_loci = 10;
+    /// let recomb_rates = RecRate::from(vec![0.1; n_loci - 1]);
+    /// let crosspoint = CrosspointBitVec::random_crosspoint(&mut rng, n_loci, &recomb_rates);
+    /// println!("Random crosspoint: {:?}", crosspoint);
+    /// ```
+    /// # Panics
+    /// Panics if `n_loci` is zero or if the length of `recomb_rates` is not equal to `n_loci - 1`.
+    ///
+    /// # See Also
+    /// * `CrosspointBitVec::random_crosspoint_uniform` - Generates a crosspoint with uniform head.
+    pub fn random_crosspoint(rng: &mut impl Rng, n_loci: usize, recomb_rates: &RecRate) -> Self {
+        let start = rng.random::<bool>().into();
+        if n_loci <= 1 {
             return Self { start, head: 0 };
         }
         let total: f64 = recomb_rates.iter().sum();
-        let pinpoint: f64 = rng.gen();
+        let pinpoint: f64 = rng.random();
         let mut j = 0;
         let mut running_sum = 0.0;
         while j < n_loci - 1 && running_sum / total < pinpoint {
@@ -576,25 +671,25 @@ mod tests {
     fn feasibility_test() {
         assert!(SingleChromGenotype::is_feasible(
             &5,
-            &vec![SingleChromGenotype::from_str("01010", "10101")]
+            &[SingleChromGenotype::from_str("01010", "10101")]
         ));
         assert!(SingleChromGenotype::is_feasible(
             &5,
-            &vec![
+            &[
                 SingleChromGenotype::from_str("01010", "01010"),
                 SingleChromGenotype::from_str("10101", "10101")
             ]
         ));
         assert!(SingleChromGenotype::is_feasible(
             &5,
-            &vec![
+            &[
                 SingleChromGenotype::from_str("01010", "01010"),
                 SingleChromGenotype::from_str("10101", "00101")
             ]
         ));
         assert!(!SingleChromGenotype::is_feasible(
             &5,
-            &vec![
+            &[
                 SingleChromGenotype::from_str("01010", "01010"),
                 SingleChromGenotype::from_str("00101", "00101")
             ]
@@ -604,7 +699,7 @@ mod tests {
     #[test]
     fn feasibility_random_population_test() {
         let n_loci = 13;
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         for _ in 0..100 {
             assert!(SingleChromGenotype::is_feasible(
                 &n_loci,

@@ -167,7 +167,7 @@ impl AstarNode {
         assert_eq!(zs_run_lengths.len(), zs.len());
         Self {
             head: Rc::new(AstarNodeBase {
-                xs: zs.clone(),
+                xs: zs,
                 run_lengths: zs_run_lengths,
                 parent_node: Some(self.head.clone()),
                 parent_gametes: Some((gx, gy)),

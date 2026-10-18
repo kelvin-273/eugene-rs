@@ -3,6 +3,8 @@
 //! Each solver has a function `breeding_program` which solves solves instances of various crossing
 //! schedule instances.
 
+/// Finds improving distribute crossing schedules using weighted anytime A*.
+pub mod base_min_crossings_anytime_distribute_astar;
 /// Finds the min crossings for base problem using A*
 pub mod base_min_crossings_astar;
 /// Finds the min crossings for base problem using backtracking

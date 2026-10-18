@@ -88,7 +88,7 @@ struct AstarNodeBase {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-struct AstarNode {
+pub(super) struct AstarNode {
     head: Rc<AstarNodeBase>,
 }
 
@@ -125,7 +125,7 @@ impl AstarNode {
     }
 
     #[inline]
-    fn g(&self) -> usize {
+    pub(super) fn g(&self) -> usize {
         self.head.g
     }
 
@@ -305,7 +305,7 @@ fn gametes_created_in_redistribution(
         .collect()
 }
 
-fn compute_crossing_schedule(path: &AstarNode) -> CrossingSchedule {
+pub(super) fn compute_crossing_schedule(path: &AstarNode) -> CrossingSchedule {
     let mut zss = vec![];
     let mut parent_gametes: Vec<(usize, usize)> = vec![];
 
@@ -430,7 +430,7 @@ fn astar_general(xs: &DistArray, config: &Config, output: &mut Output) -> Option
     None
 }
 
-fn branching_general(node: &AstarNode, config: &Config) -> Vec<AstarNode> {
+pub(super) fn branching_general(node: &AstarNode, config: &Config) -> Vec<AstarNode> {
     //if config.full_join || config.diving {  // Adding config.diving passes the tests,
     // but why do the tests fail without it? Surely the full join should be in the set of solutions
     // returned by generate_redistributions

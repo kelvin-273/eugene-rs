@@ -7,6 +7,8 @@
 pub mod base_min_crossings_astar;
 /// Finds the min crossings for base problem distribute instances using A*
 pub mod base_min_crossings_distribute_astar;
+/// Yields improving distribute crossing schedules using weighted anytime A*.
+pub mod base_min_crossings_distribute_astar_anytime;
 ///// Finds the min crossings for base problem using MIP
 ///pub mod base_min_crossings_mip;
 /// Solves by breeding all possible progeny in each generation

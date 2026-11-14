@@ -4,3 +4,4 @@ posthoc-traces/
 .venv
 **/.DS_Store
 profiles/
+profile.json.gz

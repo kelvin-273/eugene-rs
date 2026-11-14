@@ -95,6 +95,13 @@ fn eugene_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     //let mc_mip = PyModule::new_bound(m.py(), "mip")?;
     let mc_distribute_astar = PyModule::new(m.py(), "distribute_astar")?;
 
+    mc_distribute_astar
+        .add_class::<solvers::base_min_crossings_distribute_astar_anytime::PyAnytimeDistribute>()?;
+    mc_distribute_astar.add_function(wrap_pyfunction!(
+        solvers::base_min_crossings_distribute_astar_anytime::breeding_program_distribute_anytime_python,
+        &mc_distribute_astar
+    )?)?;
+
     mc_astar.add_function(wrap_pyfunction!(
         solvers::base_min_crossings_astar::breeding_program_python,
         &mc_astar

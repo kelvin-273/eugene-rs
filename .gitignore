@@ -3,5 +3,6 @@ Cargo.lock
 posthoc-traces/
 .venv
 **/.DS_Store
+**/__pycache__
 profiles/
 profile.json.gz

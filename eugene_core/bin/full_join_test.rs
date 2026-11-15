@@ -2,6 +2,7 @@ use eugene_core::plants::dist_array::{canonical_dist_array, DistArray, DistArray
 use eugene_core::solvers::base_min_crossings_distribute_astar::{
     breeding_program_distribute_general, Config,
 };
+use eugene_core::solvers::base_min_crossings_distribute_astar_anytime::breeding_program_distribute_anytime;
 use num_bigint::BigUint;
 use rangemap::RangeMap;
 use serde::{Deserialize, Serialize};
@@ -289,6 +290,35 @@ mod completed_instances_tests {
     use CompletedInstanceResult::{HeuEqualsOpt, HeuNotEqualsOpt, Timeout};
 
     #[test]
+    fn one_orientation_covers_each_of_the_first_75_instances() {
+        let mut db = CompletedInstances::new();
+        let config = Config::new(true, false, false, None);
+        let instances: Vec<_> = (2..=6).flat_map(DistArrayGenerator::new).collect();
+        assert_eq!(instances.len(), 75);
+        for xs in &instances {
+            let reverse = canonical_dist_array(&xs.iter().rev().cloned().collect());
+            if to_ordinal(xs) < to_ordinal(&reverse) {
+                continue;
+            }
+            let heuristic = breeding_program_distribute_general(xs, &config).unwrap();
+            let optimal = breeding_program_distribute_anytime(xs, 1.5).last().unwrap();
+            assert_eq!(heuristic.objective(), Some(optimal.crossings()));
+            db.insert(xs.clone(), HeuEqualsOpt);
+        }
+        for xs in &instances {
+            let reverse = canonical_dist_array(&xs.iter().rev().cloned().collect());
+            assert_eq!(
+                db.get(xs).or_else(|| db.get(&reverse)),
+                Some(HeuEqualsOpt),
+                "missing both orientations of {xs:?}"
+            );
+            if xs != &reverse {
+                assert_ne!(db.get(xs).is_some(), db.get(&reverse).is_some());
+            }
+        }
+    }
+
+    #[test]
     fn saves_and_reloads_json_and_replaces_previous_save() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("results.json");
@@ -442,35 +472,18 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     })?;
     eprintln!("Database: {} (Ctrl-C to save and exit)", path.display());
-    let conf_opt = Config::new(false, false, false, None);
     let conf_heu = Config::new(true, false, false, None);
 
     for n_loci in 2..usize::MAX {
         for xs in DistArrayGenerator::new(n_loci) {
             println!("Solving instance: {:?}", xs);
 
-            // Release the lookup lock before inserting the copied result.
-            let rev_xs = canonical_dist_array(&xs.iter().rev().collect());
-            let reverse_result = db
+            // Check the stored orientation first.
+            let existing_result = db
                 .lock()
                 .expect("completed instance database poisoned")
-                .get(&rev_xs);
-            if let Some(result) = reverse_result {
-                println!(" Already completed in reverse. Skipping.");
-                db.lock()
-                    .expect("completed instance database poisoned")
-                    .insert(xs, result);
-                continue;
-            }
-            if to_ordinal(&xs) < to_ordinal(&rev_xs) {
-                println!(" Deferring to reverse instance. Skipping.");
-                continue;
-            }
-            if let Some(result) = db
-                .lock()
-                .expect("completed instance database poisoned")
-                .get(&xs)
-            {
+                .get(&xs);
+            if let Some(result) = existing_result {
                 println!(
                     " Already completed with result: {}. Skipping.",
                     match result {
@@ -482,38 +495,39 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
 
+            // A stored reverse implicitly covers this instance; do not duplicate it.
+            let rev_xs = canonical_dist_array(&xs.iter().rev().collect());
+            let reverse_result = db
+                .lock()
+                .expect("completed instance database poisoned")
+                .get(&rev_xs);
+            if reverse_result.is_some() {
+                println!(" Already completed in reverse. Skipping.");
+                continue;
+            }
+
             let Some(res_heu) = breeding_program_distribute_general(&xs, &conf_heu) else {
                 println!(" HEU returned None");
                 break;
             };
-            let Some(res_opt) = breeding_program_distribute_general(&xs, &conf_opt) else {
+            // Exhaust the iterator to prove the final incumbent optimal.
+            let Some(res_opt) = breeding_program_distribute_anytime(&xs, 1.5).last() else {
                 println!(" OPT returned None");
                 break;
             };
 
-            if !(res_heu.objective() == res_opt.objective()) {
+            if !(res_heu.objective() == Some(res_opt.crossings())) {
                 println!(" HEU!=OPT");
             } else {
                 println!(" HEU=OPT");
             }
-            let _res = db
-                .lock()
-                .expect("completed instance database poisoned")
-                .get(
-                    &({
-                        let rev = xs.iter().rev().cloned().collect::<DistArray>();
-                        canonical_dist_array(&rev)
-                    }),
-                );
+            let result = match res_heu.objective() == Some(res_opt.crossings()) {
+                true => CompletedInstanceResult::HeuEqualsOpt,
+                false => CompletedInstanceResult::HeuNotEqualsOpt,
+            };
             db.lock()
                 .expect("completed instance database poisoned")
-                .insert(
-                    xs,
-                    match res_heu.objective() == res_opt.objective() {
-                        true => CompletedInstanceResult::HeuEqualsOpt,
-                        false => CompletedInstanceResult::HeuNotEqualsOpt,
-                    },
-                );
+                .insert(xs, result);
         }
     }
     db.lock()

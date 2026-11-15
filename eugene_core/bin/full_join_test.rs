@@ -5,7 +5,9 @@ use eugene_core::solvers::base_min_crossings_distribute_astar::{
 use num_bigint::BigUint;
 use rangemap::RangeMap;
 use serde::{Deserialize, Serialize};
-use std::sync::{Mutex, OnceLock};
+use std::io::{BufReader, BufWriter, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Cached completion counts and cumulative counts of nonempty arrays.
 struct OrdinalCounts {
@@ -231,6 +233,33 @@ impl CompletedInstances {
         Self::default()
     }
 
+    /// Loads a previous run, or starts empty if the file does not exist.
+    fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        match std::fs::File::open(path) {
+            Ok(file) => Ok(serde_json::from_reader(BufReader::new(file))?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::new()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Replaces the destination only after the complete JSON has been written.
+    fn save(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        {
+            let mut writer = BufWriter::new(temporary.as_file_mut());
+            serde_json::to_writer(&mut writer, self)?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
+        }
+        temporary.as_file().sync_all()?;
+        temporary.persist(path)?;
+        Ok(())
+    }
+
     fn canonical_ordinal(xs: &DistArray) -> BigUint {
         assert!(!xs.is_empty(), "a distribute array must be nonempty");
         assert!(
@@ -246,26 +275,55 @@ impl CompletedInstances {
     }
 
     /// Stores or replaces a result, merging adjacent ranges with equal results.
-    /// `None` records a timeout, rather than removing the stored result.
-    pub fn insert(&mut self, xs: DistArray, result: Option<bool>) {
+    /// `CompletedInstanceResult::Timeout` records an unsuccessful attempt.
+    pub fn insert(&mut self, xs: DistArray, result: CompletedInstanceResult) {
         let start = Self::canonical_ordinal(&xs);
         let end = &start + 1u32;
-        self.ranges.insert(start..end, result.into());
+        self.ranges.insert(start..end, result);
     }
 }
 
 #[cfg(test)]
 mod completed_instances_tests {
     use super::*;
+    use CompletedInstanceResult::{HeuEqualsOpt, HeuNotEqualsOpt, Timeout};
+
+    #[test]
+    fn saves_and_reloads_json_and_replaces_previous_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("results.json");
+        let mut db = CompletedInstances::load(&path).unwrap();
+        let xs: Vec<_> = DistArrayGenerator::new(4).collect();
+        for (x, result) in xs
+            .iter()
+            .zip([HeuEqualsOpt, HeuEqualsOpt, Timeout, HeuNotEqualsOpt])
+        {
+            db.insert(x.clone(), result);
+        }
+        db.save(&path).unwrap();
+        assert_eq!(CompletedInstances::load(&path).unwrap(), db);
+        db.insert(xs[0].clone(), Timeout);
+        db.save(&path).unwrap();
+        assert_eq!(CompletedInstances::load(&path).unwrap(), db);
+    }
+
+    #[test]
+    fn refuses_to_load_invalid_json() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("results.json");
+        std::fs::write(&path, "not JSON").unwrap();
+        assert!(CompletedInstances::load(&path).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "not JSON");
+    }
 
     #[test]
     fn canonical_labels_share_a_key_and_timeout_is_not_absence() {
         let mut db = CompletedInstances::new();
         let canonical = DistArray::from(vec![0, 1, 0]);
         assert_eq!(db.get(&canonical), None);
-        db.insert(DistArray::from(vec![7, 3, 7]), None);
+        db.insert(DistArray::from(vec![7, 3, 7]), Timeout);
         assert_eq!(db.get(&canonical), Some(CompletedInstanceResult::Timeout));
-        db.insert(canonical, Some(false));
+        db.insert(canonical, HeuNotEqualsOpt);
         assert_eq!(
             db.get(&DistArray::from(vec![2, 9, 2])),
             Some(CompletedInstanceResult::HeuNotEqualsOpt)
@@ -277,11 +335,11 @@ mod completed_instances_tests {
     fn merges_both_neighbors_but_preserves_gaps() {
         let xs: Vec<_> = DistArrayGenerator::new(4).collect();
         let mut db = CompletedInstances::new();
-        db.insert(xs[0].clone(), Some(true));
-        db.insert(xs[2].clone(), Some(true));
+        db.insert(xs[0].clone(), HeuEqualsOpt);
+        db.insert(xs[2].clone(), HeuEqualsOpt);
         assert_eq!(db.ranges.len(), 2);
         assert_eq!(db.get(&xs[1]), None);
-        db.insert(xs[1].clone(), Some(true));
+        db.insert(xs[1].clone(), HeuEqualsOpt);
         assert_eq!(db.ranges.len(), 1);
         let (range, _) = db.ranges.iter().next().unwrap();
         assert_eq!(range.start, to_ordinal(&xs[0]));
@@ -293,14 +351,21 @@ mod completed_instances_tests {
         let xs: Vec<_> = DistArrayGenerator::new(4).collect();
         let mut db = CompletedInstances::new();
         for x in &xs {
-            db.insert(x.clone(), Some(true));
+            db.insert(x.clone(), HeuEqualsOpt);
         }
-        db.insert(xs[2].clone(), Some(false));
+        db.insert(xs[2].clone(), HeuNotEqualsOpt);
         assert_eq!(db.ranges.len(), 3);
         for (i, x) in xs.iter().enumerate() {
-            assert_eq!(db.get(x), Some(CompletedInstanceResult::from(Some(i != 2))));
+            assert_eq!(
+                db.get(x),
+                Some(if i == 2 {
+                    HeuNotEqualsOpt
+                } else {
+                    HeuEqualsOpt
+                })
+            );
         }
-        db.insert(xs[2].clone(), Some(true));
+        db.insert(xs[2].clone(), HeuEqualsOpt);
         assert_eq!(db.ranges.len(), 1);
     }
 
@@ -309,8 +374,8 @@ mod completed_instances_tests {
         let mut db = CompletedInstances::new();
         let last = DistArray::from(vec![0, 1, 2]);
         let first = DistArray::from(vec![0, 1, 0, 1]);
-        db.insert(last.clone(), Some(true));
-        db.insert(first.clone(), Some(true));
+        db.insert(last.clone(), HeuEqualsOpt);
+        db.insert(first.clone(), HeuEqualsOpt);
         assert_eq!(db.ranges.len(), 1);
         assert_eq!(db.get(&last), db.get(&first));
     }
@@ -322,9 +387,9 @@ mod completed_instances_tests {
         let mut expected = std::collections::BTreeMap::new();
         for step in 0..xs.len() * 3 {
             let x = &xs[(step * 37) % xs.len()];
-            let result = [Some(true), Some(false), None][step % 3];
+            let result = [HeuEqualsOpt, HeuNotEqualsOpt, Timeout][step % 3];
             db.insert(x.clone(), result);
-            expected.insert(x.clone(), CompletedInstanceResult::from(result));
+            expected.insert(x.clone(), result);
             for key in &xs {
                 assert_eq!(db.get(key), expected.get(key).copied());
             }
@@ -345,12 +410,38 @@ mod completed_instances_tests {
     #[test]
     #[should_panic(expected = "adjacent loci must have different labels")]
     fn rejects_keys_outside_the_ordinal_domain() {
-        CompletedInstances::new().insert(DistArray::from(vec![0, 0]), Some(true));
+        CompletedInstances::new().insert(DistArray::from(vec![0, 0]), HeuEqualsOpt);
     }
 }
 
-pub fn main() {
-    let mut db = CompletedInstances::new();
+pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::args_os()
+        .nth(1)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "completed_instances.json".into());
+    let db = Arc::new(Mutex::new(CompletedInstances::load(&path)?));
+    let interrupt_db = Arc::clone(&db);
+    let interrupt_path = path.clone();
+    // ctrlc runs this callback on a dedicated thread, not in a raw signal handler.
+    // The solver never holds this lock, so an interrupt can save immediately.
+    ctrlc::set_handler(move || {
+        let db = interrupt_db
+            .lock()
+            .expect("completed instance database poisoned");
+        match db.save(&interrupt_path) {
+            Ok(()) => {
+                eprintln!("\nSaved database to {}", interrupt_path.display());
+                std::process::exit(130);
+            }
+            Err(error) => {
+                eprintln!(
+                    "\nCould not save database to {}: {error}. Continuing; press Ctrl-C to retry.",
+                    interrupt_path.display()
+                );
+            }
+        }
+    })?;
+    eprintln!("Database: {} (Ctrl-C to save and exit)", path.display());
     let conf_opt = Config::new(false, false, false, None);
     let conf_heu = Config::new(true, false, false, None);
 
@@ -358,13 +449,28 @@ pub fn main() {
         for xs in DistArrayGenerator::new(n_loci) {
             println!("Solving instance: {:?}", xs);
 
-            // Reverse check
+            // Release the lookup lock before inserting the copied result.
             let rev_xs = canonical_dist_array(&xs.iter().rev().collect());
-            if to_ordinal(&xs) <= to_ordinal(&rev_xs) {
+            let reverse_result = db
+                .lock()
+                .expect("completed instance database poisoned")
+                .get(&rev_xs);
+            if let Some(result) = reverse_result {
                 println!(" Already completed in reverse. Skipping.");
+                db.lock()
+                    .expect("completed instance database poisoned")
+                    .insert(xs, result);
                 continue;
             }
-            if let Some(result) = db.get(&xs) {
+            if to_ordinal(&xs) < to_ordinal(&rev_xs) {
+                println!(" Deferring to reverse instance. Skipping.");
+                continue;
+            }
+            if let Some(result) = db
+                .lock()
+                .expect("completed instance database poisoned")
+                .get(&xs)
+            {
                 println!(
                     " Already completed with result: {}. Skipping.",
                     match result {
@@ -390,13 +496,28 @@ pub fn main() {
             } else {
                 println!(" HEU=OPT");
             }
-            let _res = db.get(
-                &({
-                    let rev = xs.iter().rev().cloned().collect::<DistArray>();
-                    canonical_dist_array(&rev)
-                }),
-            );
-            db.insert(xs, Some(res_heu.objective() == res_opt.objective()));
+            let _res = db
+                .lock()
+                .expect("completed instance database poisoned")
+                .get(
+                    &({
+                        let rev = xs.iter().rev().cloned().collect::<DistArray>();
+                        canonical_dist_array(&rev)
+                    }),
+                );
+            db.lock()
+                .expect("completed instance database poisoned")
+                .insert(
+                    xs,
+                    match res_heu.objective() == res_opt.objective() {
+                        true => CompletedInstanceResult::HeuEqualsOpt,
+                        false => CompletedInstanceResult::HeuNotEqualsOpt,
+                    },
+                );
         }
     }
+    db.lock()
+        .expect("completed instance database poisoned")
+        .save(&path)?;
+    Ok(())
 }

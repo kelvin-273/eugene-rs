@@ -1,126 +1,73 @@
-#![allow(warnings)]
-use std::ops::Range;
-
-use btree_range_map::{Measure, RangeMap};
-use eugene_core::plants::dist_array;
-use eugene_core::plants::dist_array::{dist_array, DistArray, OrderedDistArray};
+use eugene_core::plants::dist_array::{canonical_dist_array, DistArray, DistArrayGenerator};
 use eugene_core::solvers::base_min_crossings_distribute_astar::{
     breeding_program_distribute_general, Config,
 };
-use range_traits::MaybeBounded;
+use num_bigint::BigUint;
 use serde::{Deserialize, Serialize};
 
-/// A wrapper around DistArray to implement Ord and Measure traits.
-///
-//// This struct provides a way to compare DistArray instances and calculate distances
-/// between them based on their ordinal indices.
-///
-/// # Examples
-/// ```
-/// let da1 = dist_array![0, 1, 0, 2, 1];
-/// let da2 = dist_array![0, 1, 2, 0];
-/// let wrapper1 = DistArrayWrapper::new(da1);
-/// let wrapper2 = DistArrayWrapper::new(da2);
-///
-/// assert!(wrapper1 > wrapper2);
-/// assert_eq!(wrapper1.distance(&wrapper2), 5);
-/// ```
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize, Deserialize)]
-struct DistArrayWrapper(DistArray);
+/// One-based lexicographic rank among canonical arrays with the same number of loci.
+fn to_ordinal(xs: &DistArray) -> BigUint {
+    //let base_n = count_distribute_instances(xs.n_loci());
+    //unimplemented!()
+    let n = xs.n_loci();
+    assert!(n > 0, "a distribute array must be nonempty");
+    debug_assert_eq!(xs[0], 0);
 
-impl DistArrayWrapper {
-    fn new(da: DistArray) -> Self {
-        DistArrayWrapper(da)
+    // Build the same completion counts as H_LOOKUP, without a size limit:
+    // H(0, x) = 1; H(i, x) = H(i - 1, x + 1) + x * H(i - 1, x).
+    let mut counts = vec![vec![BigUint::from(1u32); n]];
+    for remaining in 1..n {
+        let previous = &counts[remaining - 1];
+        let row = (0..n - remaining)
+            .map(|x| &previous[x + 1] + &previous[x] * x)
+            .collect::<Vec<_>>();
+        counts.push(row);
     }
 
-    pub fn to_ordinal(&self) -> usize {
-        dist_array::ordinal_index(&self.0)
+    let mut total = BigUint::from(1u32);
+    let mut x_max = 0;
+    for i in 1..n {
+        let m = xs[i] - usize::from(xs[i - 1] < xs[i]);
+        total += &counts[n - i - 1][x_max] * m;
+        x_max = x_max.max(xs[i]);
     }
+    total
 }
 
-impl std::ops::Deref for DistArrayWrapper {
-    type Target = DistArray;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
+fn _from_ordinal(_n_xs: BigUint) -> DistArray {
+    unimplemented!()
 }
 
-impl std::ops::DerefMut for DistArrayWrapper {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
+#[cfg(test)]
+mod ordinal_tests {
+    use super::*;
+    use eugene_core::plants::dist_array::{ordinal_index, DistArrayGenerator};
 
-impl PartialOrd for DistArrayWrapper {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        // Assumes that dist arrays are in canonical form
-        if self.0.len() != other.0.len() {
-            Some(self.0.len().cmp(&other.0.len()))
-        } else {
-            Some(self.0.cmp(&other.0))
-        }
-    }
-}
-
-impl Ord for DistArrayWrapper {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0.cmp(&other.0)
-    }
-}
-
-impl Measure for DistArrayWrapper {
-    type Len = usize;
-
-    fn len(&self) -> usize {
-        1
-    }
-
-    fn distance(&self, other: &Self) -> usize {
-        if self.n_loci() > other.n_loci() || (self.n_loci() == other.n_loci() && self >= other) {
-            other.distance(self)
-        } else {
-            let ordinal_self = self.to_ordinal();
-            let ordinal_other = other.to_ordinal();
-            let mut dist = 0;
-            for n_loci in self.n_loci()..other.n_loci() {
-                dist += dist_array::count_distribute_instances(n_loci);
+    #[test]
+    fn matches_library_and_generator_order() {
+        for n_loci in 1..=8 {
+            for (index, xs) in DistArrayGenerator::new(n_loci).enumerate() {
+                let rank = to_ordinal(&xs);
+                assert_eq!(rank, BigUint::from(index + 1), "xs = {xs:?}");
+                assert_eq!(rank, BigUint::from(ordinal_index(&xs)));
             }
-            dist + (ordinal_other - ordinal_self)
         }
     }
-}
 
-enum DistArrayRange {
-    Empty,
-    UpperBounded(DistArrayWrapper),
-    LowerBounded(DistArrayWrapper),
-    DoubleBounded(DistArrayWrapper, DistArrayWrapper),
-}
-
-fn f() -> Range<DistArrayWrapper> {
-    let start = DistArrayWrapper::new(dist_array![0, 1, 0, 1]);
-    let end = DistArrayWrapper::new(dist_array![0, 1, 2, 3]);
-    start..end
-}
-
-impl range_traits::Enum for DistArrayWrapper {
-    fn succ(&self) -> Option<Self> {
-        self.successor().map(DistArrayWrapper)
+    #[test]
+    fn ranks_large_arrays_beyond_usize() {
+        let first = DistArray::from((0..30).map(|i| i % 2).collect::<Vec<_>>());
+        let last = DistArray::from((0..30).collect::<Vec<_>>());
+        assert_eq!(to_ordinal(&first), BigUint::from(1u32));
+        let last_rank = to_ordinal(&last);
+        //assert_eq!(last_rank, count_distribute_instances(30));
+        assert!(last_rank > BigUint::from(usize::MAX));
     }
 
-    fn pred(&self) -> Option<Self> {
-        self.predecessor().map(DistArrayWrapper)
-    }
-}
-
-impl MaybeBounded for DistArrayWrapper {
-    fn min() -> Option<Self> {
-        Some(DistArrayWrapper(dist_array![0]))
-    }
-
-    fn max() -> Option<Self> {
-        None
+    #[test]
+    #[should_panic(expected = "a distribute array must be nonempty")]
+    fn rejects_empty_arrays() {
+        to_ordinal(&DistArray::from(Vec::<usize>::new()));
     }
 }
 
@@ -129,25 +76,28 @@ impl MaybeBounded for DistArrayWrapper {
 /// # Variants
 /// - `HeuEqualsOpt`: Indicates that the heuristic solution equals the optimal solution.
 /// - `HeuNotEqualsOpt`: Indicates that the heuristic solution does not equal the optimal
-/// solution.
+///   solution.
 /// - `Timeout`: Indicates that the comparison resulted in a timeout.
 ///
 /// # Examples
 /// ```
 /// let result = CompletedInstanceResult::HeuEqualsOpt;
-/// assert_eq!(result.to_bool(), Some(true));
+/// assert_eq!(Option::<bool>::from(result), Some(true));
 ///
 /// let result = CompletedInstanceResult::HeuNotEqualsOpt;
-/// assert_eq!(result.to_bool(), Some(false));
+/// assert_eq!(Option::<bool>::from(result), Some(false));
 ///
 /// let result = CompletedInstanceResult::Timeout;
-/// assert_eq!(result.to_bool(), None);
+/// assert_eq!(Option::<bool>::from(result), None);
 ///
-/// let result = CompletedInstanceResult::from_bool(true);
+/// let result = CompletedInstanceResult::from(Some(true));
 /// assert_eq!(result, CompletedInstanceResult::HeuEqualsOpt);
 ///
-/// let result = CompletedInstanceResult::from_bool(false);
+/// let result = CompletedInstanceResult::from(Some(false));
 /// assert_eq!(result, CompletedInstanceResult::HeuNotEqualsOpt);
+///
+/// let result = CompletedInstanceResult::from(None);
+/// assert_eq!(result, CompletedInstanceResult::Timeout);
 /// ```
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, Serialize, Deserialize)]
 enum CompletedInstanceResult {
@@ -156,31 +106,36 @@ enum CompletedInstanceResult {
     Timeout,
 }
 
-impl CompletedInstanceResult {
-    /// Creates a CompletedInstanceResult from a `bool`.
+impl From<Option<bool>> for CompletedInstanceResult {
+    /// Creates a CompletedInstanceResult from an `Option<bool>`.
     ///
     /// # Arguments
-    /// - `b`: A boolean indicating whether HEU equals OPT.
+    /// - `ob`: Whether HEU equals OPT, or `None` for a timeout.
     ///
     /// # Returns
     /// - `CompletedInstanceResult`: The corresponding CompletedInstanceResult.
     ///
     /// # Examples
     /// ```
-    /// let result = CompletedInstanceResult::from_bool(true);
+    /// let result = CompletedInstanceResult::from(Some(true));
     /// assert_eq!(result, CompletedInstanceResult::HeuEqualsOpt);
     ///
-    /// let result = CompletedInstanceResult::from_bool(false);
+    /// let result = CompletedInstanceResult::from(Some(false));
     /// assert_eq!(result, CompletedInstanceResult::HeuNotEqualsOpt);
+    ///
+    /// let result = CompletedInstanceResult::from(None);
+    /// assert_eq!(result, CompletedInstanceResult::Timeout);
     /// ```
-    pub fn from_bool(b: bool) -> Self {
-        if b {
-            CompletedInstanceResult::HeuEqualsOpt
-        } else {
-            CompletedInstanceResult::HeuNotEqualsOpt
+    fn from(ob: Option<bool>) -> Self {
+        match ob {
+            Some(true) => CompletedInstanceResult::HeuEqualsOpt,
+            Some(false) => CompletedInstanceResult::HeuNotEqualsOpt,
+            None => CompletedInstanceResult::Timeout,
         }
     }
+}
 
+impl From<CompletedInstanceResult> for Option<bool> {
     /// Converts the result to an `Option<bool>`.
     ///
     /// # Returns
@@ -191,83 +146,37 @@ impl CompletedInstanceResult {
     /// # Examples
     /// ```
     /// let result = CompletedInstanceResult::HeuEqualsOpt;
-    /// assert_eq!(result.to_bool(), Some(true));
+    /// assert_eq!(Option::<bool>::from(result), Some(true));
     ///
     /// let result = CompletedInstanceResult::HeuNotEqualsOpt;
-    /// assert_eq!(result.to_bool(), Some(false));
+    /// assert_eq!(Option::<bool>::from(result), Some(false));
     ///
     /// let result = CompletedInstanceResult::Timeout;
-    /// assert_eq!(result.to_bool(), None);
+    /// assert_eq!(Option::<bool>::from(result), None);
     /// ```
-    pub fn to_bool(&self) -> Option<bool> {
-        match self {
+    fn from(result: CompletedInstanceResult) -> Self {
+        match result {
             CompletedInstanceResult::HeuEqualsOpt => Some(true),
             CompletedInstanceResult::HeuNotEqualsOpt => Some(false),
             CompletedInstanceResult::Timeout => None,
         }
     }
-
-    /// Returns true if the result indicates a timeout.
-    ///
-    /// # Returns
-    /// - `bool`: True if the result is a timeout, false otherwise.
-    ///
-    /// # Examples
-    /// ```
-    /// let result = CompletedInstanceResult::Timeout;
-    /// assert!(result.is_timeout());
-    /// ```
-    pub fn is_timeout(&self) -> bool {
-        matches!(self, CompletedInstanceResult::Timeout)
-    }
-
-    /// Returns true if the result indicates HEU equals OPT.
-    ///
-    /// # Returns
-    /// - `bool`: True if the result is HEU equals OPT, false otherwise.
-    ///
-    /// # Examples
-    /// ```
-    /// let result = CompletedInstanceResult::HeuEqualsOpt;
-    /// assert!(result.is_heu_equals_opt());
-    /// ```
-    pub fn is_heu_equals_opt(&self) -> bool {
-        matches!(self, CompletedInstanceResult::HeuEqualsOpt)
-    }
-
-    /// Returns true if the result indicates HEU not equals OPT.
-    ///
-    /// # Returns
-    /// - `bool`: True if the result is HEU not equals OPT, false otherwise.
-    ///
-    /// # Examples
-    /// ```
-    /// let result = CompletedInstanceResult::HeuNotEqualsOpt;
-    /// assert!(result.is_heu_not_equals_opt());
-    /// ```
-    pub fn is_heu_not_equals_opt(&self) -> bool {
-        matches!(self, CompletedInstanceResult::HeuNotEqualsOpt)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CompletedInstances {
-    btree: RangeMap<DistArrayWrapper, CompletedInstanceResult>,
-}
+struct CompletedInstances {}
 
 impl CompletedInstances {
     pub fn new() -> Self {
-        CompletedInstances {
-            btree: RangeMap::new(),
-        }
+        CompletedInstances {}
     }
 
-    pub fn get(&self, da: &DistArrayWrapper) -> Option<CompletedInstanceResult> {
+    pub fn get(&self, _xs: &DistArray) -> Option<CompletedInstanceResult> {
         unimplemented!()
     }
 
-    pub fn insert(&mut self, da: DistArrayWrapper, result: bool) {
-        let res_enum = CompletedInstanceResult::from_bool(result);
+    pub fn insert(&mut self, _xs: DistArray, result: Option<bool>) {
+        let _res_enum = CompletedInstanceResult::from(result);
         unimplemented!()
     }
 }
@@ -277,22 +186,19 @@ pub fn main() {
     let conf_opt = Config::new(false, false, false, None);
     let conf_heu = Config::new(true, false, false, None);
 
-    for n_loci in 2.. {
-        for xs in dist_array::DistArrayGenerator::new(n_loci) {
-            print!("Solving instance: {:?}", xs);
+    for n_loci in 2..usize::MAX {
+        for xs in DistArrayGenerator::new(n_loci) {
+            println!("Solving instance: {:?}", xs);
 
             // Reverse check
-            let rev_xs: OrderedDistArray =
-                dist_array::canonical_dist_array(&xs.iter().rev().collect()).into();
-            if OrderedDistArray(xs.clone().into()) <= rev_xs {
-                print!(" Already completed in reverse. Skipping.\n");
+            let rev_xs = canonical_dist_array(&xs.iter().rev().collect());
+            if to_ordinal(&xs) <= to_ordinal(&rev_xs) {
+                println!(" Already completed in reverse. Skipping.");
                 continue;
             }
-            if let Some(result) = db.get(&DistArrayWrapper(
-                OrderedDistArray(xs.clone().into()).into(),
-            )) {
-                print!(
-                    " Already completed with result: {}. Skipping.\n",
+            if let Some(result) = db.get(&xs) {
+                println!(
+                    " Already completed with result: {}. Skipping.",
                     match result {
                         CompletedInstanceResult::HeuEqualsOpt => "HEU=OPT",
                         CompletedInstanceResult::HeuNotEqualsOpt => "HEU!=OPT",
@@ -316,14 +222,13 @@ pub fn main() {
             } else {
                 println!(" HEU=OPT");
             }
-            let _res = db.get(&DistArrayWrapper({
-                let rev = xs.iter().rev().cloned().collect::<Vec<usize>>();
-                dist_array::canonical_dist_array(&DistArray::from(rev))
-            }));
-            db.insert(
-                DistArrayWrapper(OrderedDistArray(xs.into()).into()),
-                res_heu.objective() == res_opt.objective(),
+            let _res = db.get(
+                &({
+                    let rev = xs.iter().rev().cloned().collect::<DistArray>();
+                    canonical_dist_array(&rev)
+                }),
             );
+            db.insert(xs, Some(res_heu.objective() == res_opt.objective()));
         }
     }
 }

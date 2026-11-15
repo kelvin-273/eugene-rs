@@ -536,6 +536,52 @@ pub fn random_redistribution(xs: &DistArray, rng: &mut impl Rng) -> (DistArray, 
     (zs, gx, gy)
 }
 
+/// An infinite iterator of random distribution arrays of a fixed size.
+///
+/// Samples are canonical and have no equal adjacent labels. Sampling is with
+/// replacement and is not uniform over all instances. Zero loci yields empty
+/// arrays, and one locus yields `[0]`. Use `.take(count)` to bound the iterator.
+///
+/// ```
+/// use eugene_core::plants::dist_array::DistArrayGeneratorRandom;
+/// let instances: Vec<_> = DistArrayGeneratorRandom::new(20).take(100).collect();
+/// assert_eq!(instances.len(), 100);
+/// assert!(instances.iter().all(|xs| xs.n_loci() == 20));
+/// ```
+pub struct DistArrayGeneratorRandom<R = rand::rngs::ThreadRng> {
+    n_loci: usize,
+    rng: R,
+}
+
+impl DistArrayGeneratorRandom {
+    /// Creates a generator using the thread-local random number generator.
+    pub fn new(n_loci: usize) -> Self {
+        Self::with_rng(n_loci, rand::rng())
+    }
+}
+
+impl<R: Rng> DistArrayGeneratorRandom<R> {
+    /// Creates a generator with an owned or borrowed RNG, which may be seeded
+    /// for reproducible samples.
+    pub fn with_rng(n_loci: usize, rng: R) -> Self {
+        Self { n_loci, rng }
+    }
+}
+
+impl<R: Rng> Iterator for DistArrayGeneratorRandom<R> {
+    type Item = DistArray;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        Some(
+            crate::extra::instance_generators::random_distribute_instance(
+                self.n_loci,
+                &mut self.rng,
+            )
+            .into(),
+        )
+    }
+}
+
 /// Iterator that generates distribution-array instances of a fixed size.
 pub struct DistArrayGenerator {
     n_loci: usize,
@@ -744,6 +790,40 @@ mod tests {
         assert_eq!(xs_gen.next(), Some(DistArray(vec![0, 1, 2, 3, 2])));
         assert_eq!(xs_gen.next(), Some(DistArray(vec![0, 1, 2, 3, 4])));
         assert_eq!(xs_gen.next(), None);
+    }
+
+    #[test]
+    fn random_generator_produces_valid_instances() {
+        use rand::{rngs::StdRng, SeedableRng};
+
+        for n_loci in [0, 1, 2, 3, 6, 20, 100] {
+            let samples: Vec<_> =
+                DistArrayGeneratorRandom::with_rng(n_loci, StdRng::seed_from_u64(42))
+                    .take(100)
+                    .collect();
+            assert_eq!(samples.len(), 100);
+            for xs in samples {
+                assert_eq!(xs.n_loci(), n_loci);
+                assert!(xs.is_empty() || is_canonical_dist_array(&xs));
+                if n_loci == 2 {
+                    assert_eq!(xs, dist_array![0, 1]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn random_generator_is_reproducible() {
+        use rand::{rngs::StdRng, SeedableRng};
+
+        let sample = || {
+            DistArrayGeneratorRandom::with_rng(20, StdRng::seed_from_u64(42))
+                .take(100)
+                .collect::<Vec<_>>()
+        };
+        let samples = sample();
+        assert_eq!(samples, sample());
+        assert!(samples.windows(2).any(|pair| pair[0] != pair[1]));
     }
 
     #[test]

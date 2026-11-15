@@ -39,12 +39,15 @@ pub fn parse_homozygous(s: &str) -> (usize, Vec<bit_array::SingleChromGenotype>)
 
 type DistArray = Vec<usize>;
 
-/// Randomly selects distribute instance.
+/// Randomly selects a canonical distribute instance with no equal adjacent labels.
+/// Sampling is not uniform over all instances of the given size.
 pub fn random_distribute_instance<R: Rng + ?Sized>(n_loci: usize, rng: &mut R) -> DistArray {
     let mut out = vec![0; n_loci];
     let mut x_max = 0;
     for i in 1..n_loci {
-        out[i] = rng.random_range(0..x_max);
+        // Allow every existing label and one new label, excluding the previous
+        // label by shifting draws at or above it up by one.
+        out[i] = rng.random_range(0..=x_max);
         out[i] += (out[i] >= out[i - 1]) as usize;
         x_max = x_max.max(out[i]);
     }

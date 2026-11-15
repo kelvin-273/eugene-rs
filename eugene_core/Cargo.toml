@@ -17,6 +17,10 @@ path = "bin/example_to_profile.rs"
 name = "full-join-test"
 path = "bin/full_join_test.rs"
 
+[[bin]]
+name = "distribute-astar-anytime-comparison"
+path = "bin/distribute_astar_anytime_comparison.rs"
+
 [dependencies]
 pathfinding = "4.9.1"
 svg = "0.17.0"

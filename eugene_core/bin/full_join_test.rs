@@ -106,66 +106,6 @@ fn from_ordinal(ordinal: &BigUint) -> DistArray {
     xs.into()
 }
 
-#[cfg(test)]
-mod ordinal_tests {
-    use super::*;
-    use eugene_core::plants::dist_array::{
-        count_distribute_instances, ordinal_index, DistArrayGenerator,
-    };
-
-    #[test]
-    fn matches_library_and_generator_order() {
-        let mut offset = BigUint::from(0u32);
-        for n_loci in 1..=8 {
-            for (index, xs) in DistArrayGenerator::new(n_loci).enumerate() {
-                let rank = to_ordinal(&xs);
-                assert_eq!(from_ordinal(&rank), xs);
-                assert_eq!(rank, &offset + BigUint::from(index + 1), "xs = {xs:?}");
-                assert_eq!(rank, &offset + BigUint::from(ordinal_index(&xs)));
-            }
-            offset += count_distribute_instances(n_loci);
-        }
-    }
-
-    #[test]
-    fn cache_extends_without_changing_previous_counts() {
-        let mut counts = OrdinalCounts::new();
-        for n in 1..=12 {
-            let previous = counts.completions.clone();
-            counts.ensure_loci(n);
-            for (row, old) in counts.completions.iter().zip(&previous) {
-                assert_eq!(&row[..old.len()], old);
-            }
-            assert_eq!(
-                counts.completions[n - 1][0],
-                BigUint::from(count_distribute_instances(n))
-            );
-        }
-        let previous = counts.completions.clone();
-        counts.ensure_loci(5);
-        assert_eq!(counts.completions, previous);
-    }
-
-    #[test]
-    fn ranks_large_arrays_beyond_usize() {
-        let first = DistArray::from((0..30).map(|i| i % 2).collect::<Vec<_>>());
-        let last = DistArray::from((0..30).collect::<Vec<_>>());
-        let previous_last = DistArray::from((0..29).collect::<Vec<_>>());
-        assert_eq!(to_ordinal(&first), to_ordinal(&previous_last) + 1u32);
-        let last_rank = to_ordinal(&last);
-        assert_eq!(from_ordinal(&last_rank), last);
-        assert_eq!(from_ordinal(&to_ordinal(&first)), first);
-        assert!(last_rank > to_ordinal(&first));
-        assert!(last_rank > BigUint::from(usize::MAX));
-    }
-
-    #[test]
-    #[should_panic(expected = "a distribute array must be nonempty")]
-    fn rejects_empty_arrays() {
-        to_ordinal(&DistArray::from(Vec::<usize>::new()));
-    }
-}
-
 /// Represents the result of a completed instance comparison between HEU and OPT.
 ///
 /// # Variants
@@ -333,11 +273,203 @@ impl CompletedInstances {
     }
 }
 
+/// Processes one instance, reusing a stored result for either orientation.
+/// Returns `None` if either solver produces no solution. Database locks are
+/// released during solving so the Ctrl-C handler can save completed results.
+fn process_instance(
+    xs: DistArray,
+    db: &Mutex<CompletedInstances>,
+) -> Option<CompletedInstanceResult> {
+    let conf_heu = Config::new(true, false, false, None);
+    println!("Solving instance: {:?}", xs);
+
+    // Check the stored orientation first.
+    let existing_result = db
+        .lock()
+        .expect("completed instance database poisoned")
+        .get(&xs);
+    if let Some(result) = existing_result {
+        println!(
+            " Already completed with result: {}. Skipping.",
+            match result {
+                CompletedInstanceResult::HeuEqualsOpt => "HEU=OPT",
+                CompletedInstanceResult::HeuNotEqualsOpt => "HEU!=OPT",
+                CompletedInstanceResult::Timeout => "TIMEOUT",
+            }
+        );
+        return Some(result);
+    }
+
+    // A stored reverse implicitly covers this instance; do not duplicate it.
+    let rev_xs = canonical_dist_array(&xs.iter().rev().collect());
+    let reverse_result = db
+        .lock()
+        .expect("completed instance database poisoned")
+        .get(&rev_xs);
+    if let Some(result) = reverse_result {
+        println!(" Already completed in reverse. Skipping.");
+        db.lock()
+            .expect("completed instance database poisoned")
+            .insert(xs, result);
+        return Some(result);
+    }
+
+    let Some(res_heu) = breeding_program_distribute_general(&xs, &conf_heu) else {
+        println!(" HEU returned None");
+        return None;
+    };
+    // Exhaust the iterator to prove the final incumbent optimal.
+    let Some(res_opt) = breeding_program_distribute_anytime(&xs, 1.5).last() else {
+        println!(" OPT returned None");
+        return None;
+    };
+
+    if !(res_heu.objective() == Some(res_opt.crossings())) {
+        println!(" HEU!=OPT");
+    } else {
+        println!(" HEU=OPT");
+    }
+    let result = match res_heu.objective() == Some(res_opt.crossings()) {
+        true => CompletedInstanceResult::HeuEqualsOpt,
+        false => CompletedInstanceResult::HeuNotEqualsOpt,
+    };
+    db.lock()
+        .expect("completed instance database poisoned")
+        .insert(xs, result);
+    Some(result)
+}
+
+pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::args_os()
+        .nth(1)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "completed_instances.json".into());
+    let db = Arc::new(Mutex::new(CompletedInstances::load(&path)?));
+    let interrupt_db = Arc::clone(&db);
+    let interrupt_path = path.clone();
+    // ctrlc runs this callback on a dedicated thread, not in a raw signal handler.
+    // The solver never holds this lock, so an interrupt can save immediately.
+    ctrlc::set_handler(move || {
+        let db = interrupt_db
+            .lock()
+            .expect("completed instance database poisoned");
+        match db.save(&interrupt_path) {
+            Ok(()) => {
+                eprintln!("\nSaved database to {}", interrupt_path.display());
+                std::process::exit(130);
+            }
+            Err(error) => {
+                eprintln!(
+                    "\nCould not save database to {}: {error}. Continuing; press Ctrl-C to retry.",
+                    interrupt_path.display()
+                );
+            }
+        }
+    })?;
+    eprintln!("Database: {} (Ctrl-C to save and exit)", path.display());
+    for n_loci in 2..usize::MAX {
+        // Release the database lock before processing the missing instances.
+        let instances = db
+            .lock()
+            .expect("completed instance database poisoned")
+            .missing_instances(n_loci);
+        for xs in instances {
+            if process_instance(xs, &db).is_none() {
+                break;
+            }
+        }
+    }
+    db.lock()
+        .expect("completed instance database poisoned")
+        .save(&path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod ordinal_tests {
+    use super::*;
+    use eugene_core::plants::dist_array::{
+        count_distribute_instances, ordinal_index, DistArrayGenerator,
+    };
+
+    #[test]
+    fn matches_library_and_generator_order() {
+        let mut offset = BigUint::from(0u32);
+        for n_loci in 1..=8 {
+            for (index, xs) in DistArrayGenerator::new(n_loci).enumerate() {
+                let rank = to_ordinal(&xs);
+                assert_eq!(rank, &offset + BigUint::from(index + 1), "xs = {xs:?}");
+                assert_eq!(rank, &offset + BigUint::from(ordinal_index(&xs)));
+            }
+            offset += count_distribute_instances(n_loci);
+        }
+    }
+
+    #[test]
+    fn cache_extends_without_changing_previous_counts() {
+        let mut counts = OrdinalCounts::new();
+        for n in 1..=12 {
+            let previous = counts.completions.clone();
+            counts.ensure_loci(n);
+            for (row, old) in counts.completions.iter().zip(&previous) {
+                assert_eq!(&row[..old.len()], old);
+            }
+            assert_eq!(
+                counts.completions[n - 1][0],
+                BigUint::from(count_distribute_instances(n))
+            );
+        }
+        let previous = counts.completions.clone();
+        counts.ensure_loci(5);
+        assert_eq!(counts.completions, previous);
+    }
+
+    #[test]
+    fn ranks_large_arrays_beyond_usize() {
+        let first = DistArray::from((0..30).map(|i| i % 2).collect::<Vec<_>>());
+        let last = DistArray::from((0..30).collect::<Vec<_>>());
+        let previous_last = DistArray::from((0..29).collect::<Vec<_>>());
+        assert_eq!(to_ordinal(&first), to_ordinal(&previous_last) + 1u32);
+        let last_rank = to_ordinal(&last);
+        assert!(last_rank > to_ordinal(&first));
+        assert!(last_rank > BigUint::from(usize::MAX));
+    }
+
+    #[test]
+    #[should_panic(expected = "a distribute array must be nonempty")]
+    fn rejects_empty_arrays() {
+        to_ordinal(&DistArray::from(Vec::<usize>::new()));
+    }
+}
+
 #[cfg(test)]
 mod completed_instances_tests {
     use super::*;
     use eugene_core::plants::dist_array::DistArrayGenerator;
     use CompletedInstanceResult::{HeuEqualsOpt, HeuNotEqualsOpt, Timeout};
+
+    #[test]
+    fn from_ordinal_after_to_ordinal_is_identity() {
+        for xs in (1..=8).flat_map(DistArrayGenerator::new) {
+            assert_eq!(from_ordinal(&to_ordinal(&xs)), xs, "xs = {xs:?}");
+        }
+    }
+
+    #[test]
+    fn to_ordinal_after_from_ordinal_is_identity() {
+        let small_ordinals = (1u32..=10_000).map(BigUint::from);
+        let large_ordinals = [
+            BigUint::from(usize::MAX) + 1u32,
+            BigUint::from(1u32) << 128usize,
+        ];
+        for ordinal in small_ordinals.chain(large_ordinals) {
+            assert_eq!(
+                to_ordinal(&from_ordinal(&ordinal)),
+                ordinal,
+                "ordinal = {ordinal}"
+            );
+        }
+    }
 
     #[test]
     fn missing_ranges_match_filtering_for_empty_partial_and_full_databases() {
@@ -361,31 +493,18 @@ mod completed_instances_tests {
     }
 
     #[test]
-    fn one_orientation_covers_each_of_the_first_75_instances() {
-        let mut db = CompletedInstances::new();
-        let config = Config::new(true, false, false, None);
-        let instances: Vec<_> = (2..=6).flat_map(DistArrayGenerator::new).collect();
-        assert_eq!(instances.len(), 75);
-        for xs in &instances {
-            let reverse = canonical_dist_array(&xs.iter().rev().cloned().collect());
-            if to_ordinal(xs) < to_ordinal(&reverse) {
-                continue;
-            }
-            let heuristic = breeding_program_distribute_general(xs, &config).unwrap();
-            let optimal = breeding_program_distribute_anytime(xs, 1.5).last().unwrap();
-            assert_eq!(heuristic.objective(), Some(optimal.crossings()));
-            db.insert(xs.clone(), HeuEqualsOpt);
-        }
-        for xs in &instances {
-            let reverse = canonical_dist_array(&xs.iter().rev().cloned().collect());
+    fn two_through_five_loci_keep_a_single_range_after_each_instance() {
+        let db = Mutex::new(CompletedInstances::new());
+        for xs in (2..=5).flat_map(DistArrayGenerator::new) {
+            assert_eq!(process_instance(xs.clone(), &db), Some(HeuEqualsOpt));
+            let db = db.lock().unwrap();
+            let ranges: Vec<_> = db.ranges.iter().collect();
             assert_eq!(
-                db.get(xs).or_else(|| db.get(&reverse)),
-                Some(HeuEqualsOpt),
-                "missing both orientations of {xs:?}"
+                ranges.len(),
+                1,
+                "expected a single range after {xs:?} (ordinal {}), got {ranges:?}",
+                to_ordinal(&xs)
             );
-            if xs != &reverse {
-                assert_ne!(db.get(xs).is_some(), db.get(&reverse).is_some());
-            }
         }
     }
 
@@ -515,83 +634,26 @@ mod completed_instances_tests {
     }
 }
 
-pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args_os()
-        .nth(1)
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| "completed_instances.json".into());
-    let db = Arc::new(Mutex::new(CompletedInstances::load(&path)?));
-    let interrupt_db = Arc::clone(&db);
-    let interrupt_path = path.clone();
-    // ctrlc runs this callback on a dedicated thread, not in a raw signal handler.
-    // The solver never holds this lock, so an interrupt can save immediately.
-    ctrlc::set_handler(move || {
-        let db = interrupt_db
-            .lock()
-            .expect("completed instance database poisoned");
-        match db.save(&interrupt_path) {
-            Ok(()) => {
-                eprintln!("\nSaved database to {}", interrupt_path.display());
-                std::process::exit(130);
-            }
-            Err(error) => {
-                eprintln!(
-                    "\nCould not save database to {}: {error}. Continuing; press Ctrl-C to retry.",
-                    interrupt_path.display()
-                );
-            }
-        }
-    })?;
-    eprintln!("Database: {} (Ctrl-C to save and exit)", path.display());
-    let conf_heu = Config::new(true, false, false, None);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eugene_core::plants::dist_array::DistArrayGenerator;
+    use CompletedInstanceResult::HeuEqualsOpt;
 
-    for n_loci in 2..usize::MAX {
-        // Snapshot only the gaps for this size, then release the database lock
-        // before enumeration and solving (including the Ctrl-C save handler).
-        let instances = db
-            .lock()
-            .expect("completed instance database poisoned")
-            .missing_instances(n_loci);
-        for xs in instances {
-            println!("Solving instance: {:?}", xs);
-
-            // A stored reverse implicitly covers this instance; do not duplicate it.
-            let rev_xs = canonical_dist_array(&xs.iter().rev().collect());
-            let reverse_result = db
-                .lock()
-                .expect("completed instance database poisoned")
-                .get(&rev_xs);
-            if reverse_result.is_some() {
-                println!(" Already completed in reverse. Skipping.");
-                continue;
-            }
-
-            let Some(res_heu) = breeding_program_distribute_general(&xs, &conf_heu) else {
-                println!(" HEU returned None");
-                break;
-            };
-            // Exhaust the iterator to prove the final incumbent optimal.
-            let Some(res_opt) = breeding_program_distribute_anytime(&xs, 1.5).last() else {
-                println!(" OPT returned None");
-                break;
-            };
-
-            if !(res_heu.objective() == Some(res_opt.crossings())) {
-                println!(" HEU!=OPT");
-            } else {
-                println!(" HEU=OPT");
-            }
-            let result = match res_heu.objective() == Some(res_opt.crossings()) {
-                true => CompletedInstanceResult::HeuEqualsOpt,
-                false => CompletedInstanceResult::HeuNotEqualsOpt,
-            };
-            db.lock()
-                .expect("completed instance database poisoned")
-                .insert(xs, result);
+    #[test]
+    fn first_1000_instances_yield_a_single_range() {
+        let db = Arc::new(Mutex::new(CompletedInstances::new()));
+        for (i, xs) in (2..)
+            .flat_map(DistArrayGenerator::new)
+            .enumerate()
+            .take(1000)
+        {
+            process_instance(xs, &db);
+            let db = db.lock().expect("completed instance database poisoned");
+            let v: Vec<_> = db.ranges.iter().collect();
+            let s = 2u8.into();
+            let e = (3 + i).into();
+            assert_eq!(v, vec![(&(s..e), &HeuEqualsOpt)]);
         }
     }
-    db.lock()
-        .expect("completed instance database poisoned")
-        .save(&path)?;
-    Ok(())
 }

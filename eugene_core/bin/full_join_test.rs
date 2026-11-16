@@ -1,4 +1,4 @@
-use eugene_core::plants::dist_array::{canonical_dist_array, DistArray, DistArrayGenerator};
+use eugene_core::plants::dist_array::{canonical_dist_array, DistArray, DistArrayGeneratorBounded};
 use eugene_core::solvers::base_min_crossings_distribute_astar::{
     breeding_program_distribute_general, Config,
 };
@@ -69,8 +69,41 @@ fn to_ordinal(xs: &DistArray) -> BigUint {
     total
 }
 
-fn _from_ordinal(_n_xs: BigUint) -> DistArray {
-    unimplemented!()
+/// Inverts the one-based global ordinal without enumerating earlier arrays.
+fn from_ordinal(ordinal: &BigUint) -> DistArray {
+    assert!(*ordinal > BigUint::from(0u32), "ordinals are one-based");
+    static COUNTS: OnceLock<Mutex<OrdinalCounts>> = OnceLock::new();
+    let mut counts = COUNTS
+        .get_or_init(|| Mutex::new(OrdinalCounts::new()))
+        .lock()
+        .expect("ordinal count cache poisoned");
+    let mut n = 1;
+    loop {
+        counts.ensure_loci(n);
+        if ordinal <= &counts.totals[n] {
+            break;
+        }
+        n += 1;
+    }
+    let mut rank = ordinal - &counts.totals[n - 1] - 1u32;
+    let mut xs = vec![0];
+    let mut x_max = 0;
+    for i in 1..n {
+        for label in 0..=x_max + 1 {
+            if label == xs[i - 1] {
+                continue;
+            }
+            let next_max = x_max.max(label);
+            let block = &counts.completions[n - i - 1][next_max];
+            if rank < *block {
+                xs.push(label);
+                x_max = next_max;
+                break;
+            }
+            rank -= block;
+        }
+    }
+    xs.into()
 }
 
 #[cfg(test)]
@@ -86,6 +119,7 @@ mod ordinal_tests {
         for n_loci in 1..=8 {
             for (index, xs) in DistArrayGenerator::new(n_loci).enumerate() {
                 let rank = to_ordinal(&xs);
+                assert_eq!(from_ordinal(&rank), xs);
                 assert_eq!(rank, &offset + BigUint::from(index + 1), "xs = {xs:?}");
                 assert_eq!(rank, &offset + BigUint::from(ordinal_index(&xs)));
             }
@@ -119,6 +153,8 @@ mod ordinal_tests {
         let previous_last = DistArray::from((0..29).collect::<Vec<_>>());
         assert_eq!(to_ordinal(&first), to_ordinal(&previous_last) + 1u32);
         let last_rank = to_ordinal(&last);
+        assert_eq!(from_ordinal(&last_rank), last);
+        assert_eq!(from_ordinal(&to_ordinal(&first)), first);
         assert!(last_rank > to_ordinal(&first));
         assert!(last_rank > BigUint::from(usize::MAX));
     }
@@ -270,6 +306,19 @@ impl CompletedInstances {
         to_ordinal(&canonical_dist_array(xs))
     }
 
+    /// Enumerates only gaps in the stored ordinals for the requested size.
+    /// The owned snapshot allows results to be inserted while it is consumed.
+    fn missing_instances(&self, n_loci: usize) -> impl Iterator<Item = DistArray> {
+        let first = to_ordinal(&DistArray::from(
+            (0..n_loci).map(|i| i % 2).collect::<Vec<_>>(),
+        ));
+        let end = to_ordinal(&DistArray::from((0..n_loci).collect::<Vec<_>>())) + 1u32;
+        let gaps: Vec<_> = self.ranges.gaps(&(first..end)).collect();
+        gaps.into_iter().flat_map(|gap| {
+            DistArrayGeneratorBounded::new(from_ordinal(&gap.start), from_ordinal(&gap.end))
+        })
+    }
+
     /// Looks up an array after canonicalizing its labels.
     pub fn get(&self, xs: &DistArray) -> Option<CompletedInstanceResult> {
         self.ranges.get(&Self::canonical_ordinal(xs)).copied()
@@ -287,7 +336,29 @@ impl CompletedInstances {
 #[cfg(test)]
 mod completed_instances_tests {
     use super::*;
+    use eugene_core::plants::dist_array::DistArrayGenerator;
     use CompletedInstanceResult::{HeuEqualsOpt, HeuNotEqualsOpt, Timeout};
+
+    #[test]
+    fn missing_ranges_match_filtering_for_empty_partial_and_full_databases() {
+        let all: Vec<_> = (1..=7).flat_map(DistArrayGenerator::new).collect();
+        let mut db = CompletedInstances::new();
+        for phase in 0..3 {
+            if phase > 0 {
+                for (i, xs) in all.iter().enumerate() {
+                    if phase == 2 || i % 5 < 3 {
+                        db.insert(xs.clone(), [HeuEqualsOpt, Timeout, HeuNotEqualsOpt][i % 3]);
+                    }
+                }
+            }
+            for n in 1..=7 {
+                let expected: Vec<_> = DistArrayGenerator::new(n)
+                    .filter(|xs| db.get(xs).is_none())
+                    .collect();
+                assert_eq!(db.missing_instances(n).collect::<Vec<_>>(), expected);
+            }
+        }
+    }
 
     #[test]
     fn one_orientation_covers_each_of_the_first_75_instances() {
@@ -475,25 +546,14 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conf_heu = Config::new(true, false, false, None);
 
     for n_loci in 2..usize::MAX {
-        for xs in DistArrayGenerator::new(n_loci) {
+        // Snapshot only the gaps for this size, then release the database lock
+        // before enumeration and solving (including the Ctrl-C save handler).
+        let instances = db
+            .lock()
+            .expect("completed instance database poisoned")
+            .missing_instances(n_loci);
+        for xs in instances {
             println!("Solving instance: {:?}", xs);
-
-            // Check the stored orientation first.
-            let existing_result = db
-                .lock()
-                .expect("completed instance database poisoned")
-                .get(&xs);
-            if let Some(result) = existing_result {
-                println!(
-                    " Already completed with result: {}. Skipping.",
-                    match result {
-                        CompletedInstanceResult::HeuEqualsOpt => "HEU=OPT",
-                        CompletedInstanceResult::HeuNotEqualsOpt => "HEU!=OPT",
-                        CompletedInstanceResult::Timeout => "TIMEOUT",
-                    }
-                );
-                continue;
-            }
 
             // A stored reverse implicitly covers this instance; do not duplicate it.
             let rev_xs = canonical_dist_array(&xs.iter().rev().collect());

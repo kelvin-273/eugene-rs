@@ -650,6 +650,48 @@ impl Iterator for DistArrayGenerator {
     }
 }
 
+/// Generates canonical nonempty arrays in `[start, end)`, ordered by number
+/// of loci and then lexicographically. Starts directly at the supplied array.
+/// Bounds may have different lengths; equal bounds produce an empty iterator.
+pub struct DistArrayGeneratorBounded {
+    next: Option<DistArray>,
+    end: DistArray,
+}
+
+impl DistArrayGeneratorBounded {
+    /// Creates a bounded generator. Panics for invalid or reversed bounds.
+    pub fn new(start: DistArray, end: DistArray) -> Self {
+        for bound in [&start, &end] {
+            assert!(
+                !bound.is_empty()
+                    && is_canonical_dist_array(bound)
+                    && bound.windows(2).all(|pair| pair[0] != pair[1]),
+                "bounds must be canonical nonempty distribute arrays"
+            );
+        }
+        assert!(
+            (start.len(), &start.0) <= (end.len(), &end.0),
+            "start must not follow end"
+        );
+        Self {
+            next: (start != end).then_some(start),
+            end,
+        }
+    }
+}
+
+impl Iterator for DistArrayGeneratorBounded {
+    type Item = DistArray;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let current = self.next.take()?;
+        self.next = current.successor().filter(|xs| xs != &self.end);
+        Some(current)
+    }
+}
+
+impl std::iter::FusedIterator for DistArrayGeneratorBounded {}
+
 /// Counts the number of distinct DistArrays with a given number of loci.
 ///
 /// # Arguments
@@ -759,6 +801,32 @@ mod tests {
         for (dist, gx, gy) in r {
             println!("Dist: {:?}, gx: {}, gy: {}", dist, gx, gy);
         }
+    }
+
+    #[test]
+    fn bounded_generator_matches_slices_across_sizes() {
+        let all: Vec<_> = (1..=6).flat_map(DistArrayGenerator::new).collect();
+        for start in 0..all.len() {
+            for end in start..all.len() {
+                let mut generator =
+                    DistArrayGeneratorBounded::new(all[start].clone(), all[end].clone());
+                assert_eq!(generator.by_ref().collect::<Vec<_>>(), all[start..end]);
+                assert_eq!(generator.next(), None);
+                assert_eq!(generator.next(), None);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "start must not follow end")]
+    fn bounded_generator_rejects_reversed_bounds() {
+        DistArrayGeneratorBounded::new(dist_array![0, 1, 2], dist_array![0, 1, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "bounds must be canonical")]
+    fn bounded_generator_rejects_invalid_bounds() {
+        DistArrayGeneratorBounded::new(dist_array![0, 0], dist_array![0, 1]);
     }
 
     #[test]

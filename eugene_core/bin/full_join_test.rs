@@ -541,19 +541,22 @@ mod completed_instances_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use CompletedInstanceResult::HeuEqualsOpt;
 
     #[test]
     fn first_1000_instances_yield_a_single_range() {
         let db = Arc::new(Mutex::new(CompletedInstances::new()));
-        for xs in (2..).flat_map(DistArrayGenerator::new).take(1000) {
+        for (i, xs) in (2..)
+            .flat_map(DistArrayGenerator::new)
+            .enumerate()
+            .take(1000)
+        {
             process_instance(xs, &db);
-            assert_eq!(
-                db.lock()
-                    .expect("completed instance database is poisoned")
-                    .ranges
-                    .len(),
-                1
-            );
+            let db = db.lock().expect("completed instance database poisoned");
+            let v: Vec<_> = db.ranges.iter().collect();
+            let s = 2u8.into();
+            let e = (3 + i).into();
+            assert_eq!(v, vec![(&(s..e), &HeuEqualsOpt)]);
         }
     }
 }

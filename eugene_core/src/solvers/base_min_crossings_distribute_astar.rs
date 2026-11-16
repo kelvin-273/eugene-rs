@@ -1287,27 +1287,17 @@ fn dominates_gametewise(xs: &DistArray, ys: &DistArray) -> bool {
     true
 }
 
-/// Returns true if and only if `ys` is a subsequence of `zs`
+/// Returns true if and only if `xs` is a subsequence of `ys`
 fn dominates_as_subsequence(xs: &DistArray, ys: &DistArray) -> bool {
     let nx = xs.len();
     let ny = ys.len();
-    if nx > ny {
-        return false;
+    let mut i = 0;
+    let mut j = 0;
+    while i < nx && j < ny {
+        i += (xs[i] == ys[j]) as usize;
+        j += 1;
     }
-    if nx == ny && xs != ys {
-        return false;
-    }
-    // Constructing DP array where dp[ix][iy] stores the length of the longest common subsequence
-    // between xs[..ix] and ys[..iy]
-    let mut dp = vec![vec![0; ny + 1]; nx + 1];
-    for (ix, x) in xs.iter().enumerate() {
-        for (iy, y) in ys.iter().enumerate() {
-            dp[ix + 1][iy + 1] = (dp[ix][iy] + ((x == y) as usize))
-                .max(dp[ix + 1][iy])
-                .max(dp[ix][iy + 1])
-        }
-    }
-    dp[nx][ny] == nx
+    i == nx
 }
 
 /// Constructs a `BaseSolution` from a list of `DistArray`s corresponding to a path from the

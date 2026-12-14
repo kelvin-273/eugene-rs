@@ -19,6 +19,8 @@
 
 use pyo3::prelude::*;
 
+mod dist_array;
+
 /// Exports the type for representing breeding programs
 pub mod solution;
 /// Exports the algorithms for solving the plant breeding program problem
@@ -30,6 +32,8 @@ fn eugene_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<solution::PyCrossingSchedule>()?;
 
     let utils = PyModule::new(m.py(), "utils")?;
+    utils.add_function(wrap_pyfunction!(dist_array::to_ordinal, &utils)?)?;
+    utils.add_function(wrap_pyfunction!(dist_array::from_ordinal, &utils)?)?;
     utils.add_class::<solution::PyCrossingSchedule>()?;
     utils.add_class::<solution::PyRecRate>()?;
     utils.add_class::<solution::PySinglePointRecProb>()?;

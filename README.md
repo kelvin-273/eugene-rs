@@ -120,6 +120,20 @@ print(answer)
 For richer return objects, some APIs return a serialized base solution tuple, while
 resource-oriented APIs return `PyCrossingSchedule` instances.
 
+Convert distribute arrays (Python lists of integer labels) to and from global
+ordinals with `utils.to_ordinal` and `utils.from_ordinal`:
+
+```python
+assert eugene.utils.to_ordinal([0, 1, 0]) == 3
+assert eugene.utils.from_ordinal(3) == [0, 1, 0]
+```
+
+Ordinals are one-based, ordered first by array length and then lexicographically,
+and support arbitrary-precision Python integers. Arrays must be nonempty and
+canonical: labels start at zero, each new label is the next unused integer, and
+adjacent labels differ. Empty or noncanonical arrays and nonpositive ordinals
+raise `ValueError`.
+
 ## Where to look next
 
 If you are new to the codebase, these files are good starting points:

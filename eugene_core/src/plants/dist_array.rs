@@ -16,6 +16,9 @@
 //! assert_eq!(succ, dist_array![0, 1, 0, 2, 0]);
 //! ```
 
+mod ordinal;
+pub use ordinal::{from_ordinal, to_ordinal};
+
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::iter::FromIterator;
